@@ -212,13 +212,14 @@ function bindTooltip() {
 // 展開時再加一層：優先選 input 不含目前路徑祖先的配方，避免資料中的循環配方（如粗糙皮革↔精煉粗糙皮革）繞圈；
 // 全部候選都繞圈時才用 path 去重停下，並在樹上標示「循環參照」。
 // 基礎道具：其（選定）生產配方的全部 input 都是原始物（Cargo，或沒有生產配方的道具）且至少 1 個 input；
-// 另依使用者指定，預設清單額外加入瀝青（Pitch）與全部小瓶（name 含 Vial 的道具）——展開到它們為止，不再往下追。
+// 另依使用者指定，預設清單額外加入瀝青（Pitch）與全部小瓶（name 含 Vial 的道具）——展開到它們為止，不再往下追；
+// 反之，紡織品家族（name 以 ' Textile' 結尾的 10 項）依使用者指定自預設清單移除，規劃器會展開到其原料為止（仍可在編輯器手動加回）。
 // 展開時遇到基礎道具或原始物就停，計入最終表格；用 path 去重防止循環配方無限展開。
 const prodRecipesByOutput = new Map(); // key -> [recipe]（候選生產配方，已排序；實際選用時再依排除清單過濾）
 let defaultBaseSet = new Set();
 let baseSet = new Set();
 let baseCustomized = false; // 使用者是否自訂過基礎清單（有存檔）；未自訂時，排除清單變更會連動重算預設基礎清單
-const BASE_LS_KEY = 'bitcraft-planner-base-v3'; // v3：預設清單新增瀝青與全部小瓶，故換 key 讓新預設生效
+const BASE_LS_KEY = 'bitcraft-planner-base-v4'; // v4：預設清單移除紡織品家族（name 以 ' Textile' 結尾的 10 項），故換 key 讓新預設生效
 const EXTRA_BASE_KEYS = ['i:11009']; // 瀝青 Pitch（小瓶類於 computeDefaultBaseSet 依 name 含 'Vial' 自動加入）
 // 排除材料：預設為地下城產出、極難獲得的 Hexite 木材殘片與遠古砂漿；清單可編輯，存 localStorage。
 const DEFAULT_EXCLUDED_KEYS = ['i:1939049017', 'i:1903879412']; // Hexite Wood Fragment、Ancient Mortar
@@ -259,7 +260,8 @@ function buildPlannerIndex() {
   for (const list of prodRecipesByOutput.values()) list.sort(cmp);
   computeDefaultBaseSet();
 }
-// 預設基礎清單：自動規則（選定配方的 inputs 全為原始物）＋使用者指定的瀝青與全部小瓶。
+// 預設基礎清單：自動規則（選定配方的 inputs 全為原始物）＋使用者指定的瀝青與全部小瓶，
+// 再扣掉使用者指定移除的紡織品家族（name 以 ' Textile' 結尾）。
 // 排除清單變更後會重算（選定配方可能改變）。
 function computeDefaultBaseSet() {
   defaultBaseSet = new Set();
@@ -272,6 +274,9 @@ function computeDefaultBaseSet() {
   }
   for (const it of DB.items) {
     if (String(it.name || '').includes('Vial')) defaultBaseSet.add('i:' + it.id);
+  }
+  for (const it of DB.items) {
+    if (String(it.name || '').endsWith(' Textile')) defaultBaseSet.delete('i:' + it.id);
   }
   for (const k of EXTRA_BASE_KEYS) {
     if (itemsById.has(Number(k.slice(2)))) defaultBaseSet.add(k);
@@ -964,7 +969,7 @@ function bindPlanner() {
     const box = $('#p-suggest');
     if (q.length < 2) { box.innerHTML = ''; return; }
     const hits = DB.items.filter((it) => `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span></div>`).join('');
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
     box.querySelectorAll('div').forEach((d) => d.addEventListener('click', () => {
       const it = itemsById.get(Number(d.dataset.id));
       plannerTarget = { key: 'i:' + it.id, id: it.id };
@@ -1007,7 +1012,7 @@ function bindBaseEditor() {
     const box = $('#base-add-suggest');
     if (q.length < 2) { box.innerHTML = ''; return; }
     const hits = DB.items.filter((it) => !baseSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span></div>`).join('');
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
     box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
       baseSet.add('i:' + Number(dv.dataset.id));
       saveBaseSet();
@@ -1055,7 +1060,7 @@ function bindExcludedEditor() {
     const box = $('#excl-add-suggest');
     if (q.length < 2) { box.innerHTML = ''; return; }
     const hits = DB.items.filter((it) => !excludedSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span></div>`).join('');
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
     box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
       excludedSet.add('i:' + Number(dv.dataset.id));
       $('#excl-add-q').value = '';
