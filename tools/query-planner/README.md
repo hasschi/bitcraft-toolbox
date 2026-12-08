@@ -17,7 +17,7 @@ python3 -m http.server 8931
 - **快速查詢**：搜尋道具／裝備／配方（中文、英文、Tag），依 Tier、Tag、稀有度、製作技能篩選；詳情顯示屬性、由哪個配方製作、可用於哪些配方。
 - **Hover Tooltip**：滑鼠移到道具格上浮出遊戲內風格的道具卡（標頭：圖示＋名稱＋Tier·Tag＋稀有度色、說明、屬性列），版式參照 `ItemInfo.cs` / `ItemTooltip.cs`。
 - **製作規劃器 v2**：選成品＋數量，從資源蒐集角度展開到「基礎道具」為止（見下）；主畫面是表格（圖示／名稱／Tier／類型／總數量），樹狀明細呈現完整展開路徑、每個節點使用的配方與製作次數。樹狀明細下方另有「材料總表」可勾選追蹤蒐集進度（見下）。依定案不列建築與技能等級需求。
-- **背包比對**：輸入遊戲 username，經社群 relay（relay.bitcraftsync.app）即時抓取背包持有量，以樹狀感知分配與規劃比對「還缺」——背包已有的中間成品會抵扣其整棵子樹需求，被抵扣的成品列入「背包已有成品」區，備齊項可自動勾選（見下「背包比對」節）。
+- **背包比對**：輸入遊戲 username，經社群 relay（relay.bitcraftsync.app）即時抓取持有量（個人背包＋房屋倉庫，領地倉庫選填且需有倉庫存取權限），以樹狀感知分配與規劃比對「還缺」——已有的中間成品會抵扣其整棵子樹需求，被抵扣的成品列入「背包已有成品」區並註明扣除地點，備齊項可自動勾選（見下「背包比對」節）。
 - **可分享連結（URL 路由）**：規劃與道具詳情都有專屬網址（History API，只用 query string），可複製分享、打開即還原畫面，瀏覽器上一頁／下一頁可切換（見下「可分享連結」節）。
 - **圖示**：使用遊戲內圖示，`icons/` 共 1,941 張不重複 PNG（覆蓋 7,826 個道具＋688 個 Cargo 的解析參照）；對不到的用遊戲內建 `Unknown.png`。
 - **產權宣告**：頁尾與「關於」頁皆有 Clockwork Labs 產權宣告。
@@ -47,11 +47,19 @@ python3 -m http.server 8931
 
 ### 背包比對（即時資料，社群 relay）
 
-- 規劃器下方有「背包比對」區：輸入遊戲 username 後，瀏覽器直接連社群 relay `relay.bitcraftsync.app`（不經本站伺服器、不需 token）：先 `GET /player?name=<username>` 搜玩家，再 `GET /player/<entity_id>/inventory` 抓取全部背包（pockets／toolbelt／bank／wagon／boat／deployable／cache／wallet 等）並依 `i:<itemId>`（Item）／`c:<cargoId>`（Cargo）加總持有量。
+- 規劃器下方有「背包比對」區：輸入遊戲 username 後，瀏覽器直接連社群 relay `relay.bitcraftsync.app`（不經本站伺服器、不需 token）：先 `GET /player?name=<username>` 搜玩家，再合併三種持有來源並依 `i:<itemId>`（Item）／`c:<cargoId>`（Cargo）加總持有量：
+  - **個人背包**（必抓）：`GET /player/<entity_id>/inventory`，全部背包（pockets／toolbelt／bank／wagon／boat／deployable／cache／wallet 等）。
+  - **房屋倉庫**（自動一併抓，屬預設範圍）：`GET /player/<entity_id>/housing` 的 `buildings[].items`（玩家房屋內的 storage 建築）。
+  - **領地倉庫**（選填）：背包比對區可輸入領地名稱以 `GET /claim?name=<關鍵字>` 搜尋、點選領地後以 `GET /claim/<claim_id>/inventory` 抓 `dimensions[].buildings[].items` 併入持有量。選定的領地存 localStorage（key `bitcraft-inventory-claim`，存 `{entity_id, name}`），下次抓背包自動一併抓取，可清除／更換。領地倉庫為成員共用，計入的是領地內可用總量，UI 與本節皆有註明。
+  - **領地權限檢查**：計入領地倉庫前先 `GET /claim/<claim_id>/members` 查玩家在該領地的權限：成員列以 `player_entity_id` 或 `user_name`（不分大小寫）命中玩家，且 `inventory_permission`／`co_owner_permission`／`officer_permission` 任一為 true，或玩家是領地 owner（`GET /claim/<claim_id>` 的 `owner_player_entity_id`），才併入領地倉庫。無權限或查無成員紀錄 → 領地倉庫不計入，並在摘要與訊息區註明「你在領地『X』沒有倉庫存取權限，領地倉庫未計入」。members 抓取失敗比照其他來源失敗處理（警告、領地不計入、其餘照常比對）。
+  - 建築以 `entity_id` 跨來源去重：同一棟建築在房屋與領地兩個來源都出現時只算一次，以房屋倉庫為準。
+  - 房屋／領地任一來源抓取失敗不會整批失敗：略過該來源、其餘照常比對，並在摘要顯示警告註明哪個來源沒抓到。
+  - 比對摘要會顯示各來源分項（個人背包 X 種／房屋倉庫 Y 種／領地倉庫 Z 種與各自總數量；未選領地時不顯示領地項），讓使用者看得出持有數字組成。
 - 名稱搜尋可能回多筆：優先精確比對 username（不分大小寫）；多筆且無精確命中時列出候選讓使用者點選。
 - 比對採**樹狀感知分配**（不是拿持有量直接比最終材料）：由規劃樹的樹根開始 top-down 分配持有量——每個節點先用該道具的持有餘額抵扣（同一道具出現在多個分支時共用同一個餘額池，總分配不超過持有量；目標成品本身也適用）；節點被完全抵扣時整個子樹剪除、下層不再計入需求；部分抵扣時依剩餘需求重算製作次數（runs = ceil(剩餘需求 / 每 run 產出)），子節點需求以整數運算縮放（每 run 用量 × 剩餘 runs）。葉材料同樣先抵扣，剩餘量才計入還缺。
 - 比對結果顯示在材料總表：欄位改為「總需求／持有・抵扣／還缺」，其中「抵扣」= 總需求 − 還缺（含經祖先成品抵扣掉的量），還缺以樹狀抵扣後的剩餘需求為準；還缺 = 0 的列標綠色「已備齊」，並自動同步勾進 todo 勾選（沿用既有 `bitcraft-todo-<目標道具id>x<數量>` 機制）。比對區上方摘要顯示玩家名、Region、已備齊項數／總項數與抓取時間，並註明資料來源為社群 relay 鏡像（可能有延遲）。
 - 材料總表上方新增「背包已有成品 — 已抵扣」區：列出所有被分配抵扣的樹狀節點（中間成品與葉材料皆含），顯示圖示、名稱、需求量、抵扣量與狀態（完全抵扣／部分抵扣），每列有已打勾的 checkbox 表示完成。
+- **抵扣來源備註（provenance）**：持有量彙總保留出處——每個道具的持有拆成來源段 `{來源類型 personal/housing/claim, 容器標籤, 數量}`，容器標籤由容器的 `name`＋`nickname` 組成（如『Logcraft Item Storage（Equipment）』；個人背包用容器 name 如『Pockets』『Regional Bank (12)』）。樹狀抵扣依 personal → housing → claim 順序消耗來源段，「背包已有成品」清單每項下方註明實際扣除地點（如「來自：房屋倉庫『Logcraft Item Storage（Equipment）』×2、領地倉庫『Sturdy Large Chest（Ingrediants Chest）』×1」）。材料總表欄位不加出處（空間不足），維持「總需求／持有・抵扣／還缺」。
 - 「依背包自動勾選備齊項」按鈕：勾選所有還缺 = 0 的材料列（沿用同一組 todo 儲存 key，不另存一套）。
 - username 存 localStorage（key `bitcraft-inventory-username`）方便下次自動帶入；背包資料本身不落地保存。查無玩家、relay 錯誤或網路失敗都會顯示繁中錯誤訊息，不影響其他功能。
 

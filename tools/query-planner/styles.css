@@ -172,6 +172,17 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
   background: var(--panel-2); color: #f2d98c; cursor: pointer; font-size: 14px; font-weight: 700;
 }
 #inv-summary button:hover { background: var(--gold); color: #1d1712; }
+#inv-summary .inv-warn { color: #e8b13c; }
+.alloc-src { color: #a8c686; }
+.inv-claim { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+.inv-claim h4 { margin: 0 0 10px; color: #f2d98c; font-size: 15px; }
+#inv-claim-selected p { font-size: 14px; line-height: 1.6; margin: 8px 0; }
+#inv-claim-selected strong { color: #f2d98c; }
+#inv-claim-selected button {
+  padding: 5px 12px; border-radius: 8px; border: 1px solid var(--gold);
+  background: var(--panel-2); color: #f2d98c; cursor: pointer; font-size: 13px; font-weight: 700; margin-left: 6px;
+}
+#inv-claim-selected button:hover { background: var(--gold); color: #1d1712; }
 .tag-ready { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--rarity-2); color: var(--rarity-2); white-space: nowrap; font-weight: 700; }
 .tag-partial { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--gold); color: #f2d98c; white-space: nowrap; font-weight: 700; }
 .owned-table input[type="checkbox"] { cursor: default; }

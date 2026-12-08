@@ -76,13 +76,22 @@
 
     <div class="inv-box">
       <h3>背包比對（即時資料）</h3>
-      <p class="note">輸入你的遊戲 username，透過社群 relay 抓取你所有背包（口袋、工具腰帶、銀行、貨車、船、倉庫等）的持有量，與上方規劃比對出「還缺」多少。比對是樹狀感知的：背包裡已有的中間成品會先抵扣，它底下的材料需求會同步扣除，不必重複準備；被抵扣的成品會列在材料總表上方的「背包已有成品」區，還缺為 0 的材料會自動勾選，也能一鍵勾選全部備齊項。尚未執行規劃時，請先在上方選擇目標成品並開始規劃，再回來比對。</p>
+      <p class="note">輸入你的遊戲 username，透過社群 relay 抓取你的持有量，與上方規劃比對出「還缺」多少。預設範圍包含所有個人背包（口袋、工具腰帶、銀行、貨車、船等）<strong>與房屋倉庫建築</strong>（自動一併抓取）；還可在下方選填一個<strong>領地倉庫</strong>計入（領地倉庫為成員共用，計入的是可用總量；計入前會先檢查你在該領地的倉庫存取權限，沒有權限就不計入並註明原因）。比對是樹狀感知的：已有的中間成品會先抵扣，它底下的材料需求會同步扣除，不必重複準備；被抵扣的成品會列在材料總表上方的「背包已有成品」區，並註明實際扣除地點（來源與容器），還缺為 0 的材料會自動勾選，也能一鍵勾選全部備齊項。尚未執行規劃時，請先在上方選擇目標成品並開始規劃，再回來比對。</p>
       <div class="inv-controls">
         <input id="inv-username" type="search" placeholder="輸入遊戲 username…" autocomplete="off">
         <button id="inv-fetch" type="button">抓取背包</button>
       </div>
       <div id="inv-candidates" class="inv-candidates"></div>
       <p id="inv-msg" class="inv-msg"></p>
+      <div class="inv-claim">
+        <h4>領地倉庫（選填）</h4>
+        <div class="inv-controls">
+          <input id="inv-claim-q" type="search" placeholder="輸入領地名稱搜尋…" autocomplete="off">
+          <button id="inv-claim-search" type="button">搜尋領地</button>
+        </div>
+        <div id="inv-claim-candidates" class="inv-candidates"></div>
+        <div id="inv-claim-selected"></div>
+      </div>
       <div id="inv-summary"></div>
     </div>
 

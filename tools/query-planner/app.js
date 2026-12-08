@@ -458,25 +458,114 @@ function bindTodo(total) {
 }
 
 // ---- 背包比對（社群 relay：relay.bitcraftsync.app，瀏覽器直連，不需 token） ----
-// 流程：GET /player?name=<username> 搜玩家 → GET /player/<entity_id>/inventory 抓全部背包加總持有量。
+// 流程：GET /player?name=<username> 搜玩家 → 抓三種持有來源並合併：
+//   個人背包 GET /player/<entity_id>/inventory（必抓）
+//   房屋倉庫 GET /player/<entity_id>/housing 的 buildings[].items（自動一併抓，預設範圍）
+//   領地倉庫 GET /claim/<claim_id>/inventory 的 dimensions[].buildings[].items（選填，使用者選定領地後才抓）
+// 領地倉庫計入前先查權限：GET /claim/<claim_id>/members 比對玩家成員列的
+// inventory_permission／co_owner_permission／officer_permission，或玩家是領地 owner
+// （GET /claim/<claim_id> 的 owner_player_entity_id）；無權限或查無成員紀錄 → 領地倉庫不計入並註明原因。
+// 建築以 entity_id 去重：同一棟建築在房屋與領地兩個來源都出現時只算一次，以先處理的房屋倉庫為準。
+// 房屋／領地任一來源抓取失敗不整批失敗：略過該來源並在摘要顯示警告，其餘來源照常比對。
+// 持有量同時保留出處（provenance）：每個道具的持有拆成來源段 {source, label, qty}，
+// 樹狀抵扣依 personal → housing → claim 順序消耗，「背包已有成品」清單逐項註明扣除地點。
 // 持有量 key 沿用 totals 格式："i:<itemId>"（Item）／"c:<cargoId>"（Cargo），同 id 的 Item 與 Cargo 分開計。
-// username 只存 localStorage（bitcraft-inventory-username）方便下次自動帶入；不存背包資料本身。
+// username 存 localStorage（bitcraft-inventory-username）、選定領地存 bitcraft-inventory-claim（{entity_id, name}），
+// 方便下次自動帶入；背包資料本身不落地保存。
 const RELAY_BASE = 'https://relay.bitcraftsync.app';
 const INV_USER_LS_KEY = 'bitcraft-inventory-username';
-let invHoldings = null;   // Map key -> 持有總量（未抓取時為 null）
+const INV_CLAIM_LS_KEY = 'bitcraft-inventory-claim';
+let invHoldings = null;   // Map key -> 合併後持有總量（未抓取時為 null）
+let invProv = null;       // Map key -> [{source, label, qty}] 帶出處的持有（來源段依 personal→housing→claim 排序）
+let invSources = null;    // { personal: Map, housing: Map|null, claim: Map|null } 各來源分項（失敗的來源為 null）
+let invWarnings = [];     // 抓取失敗被略過的來源名稱（顯示在摘要警告）
+let invPermNotes = [];    // 權限相關註記（完整句子，直接顯示在摘要警告區）
+let invClaim = null;      // 使用者選定的領地 { entity_id, name }（未選為 null）
 let invPlayer = null;     // { entity_id, username, region, signed_in, ... }
 let invFetchedAt = null;  // Date
 let currentRows = [];     // 最近一次規劃的材料總表 rows（{ent, qty, type}）
 
-function aggregateInventory(data) {
-  const map = new Map();
-  for (const inv of (data && data.inventories) || []) {
-    for (const it of inv.items || []) {
-      const key = it.item_type === 'Cargo' ? 'c:' + it.item_id : 'i:' + it.item_id;
-      map.set(key, (map.get(key) || 0) + (Number(it.quantity) || 0));
-    }
+function addItemsToMap(map, items) {
+  for (const it of items || []) {
+    const key = it.item_type === 'Cargo' ? 'c:' + it.item_id : 'i:' + it.item_id;
+    map.set(key, (map.get(key) || 0) + (Number(it.quantity) || 0));
   }
   return map;
+}
+function mergeHoldings(maps) {
+  const out = new Map();
+  for (const m of maps) {
+    if (!m) continue;
+    for (const [k, v] of m) out.set(k, (out.get(k) || 0) + v);
+  }
+  return out;
+}
+// ---- 出處（provenance）彙總 ----
+// 容器標籤：name＋nickname（如『Logcraft Item Storage（Equipment）』）；個人背包容器用其 name（如 Pockets、Regional Bank (12)），無 name 時退回 category。
+const SOURCE_LABEL = { personal: '個人背包', housing: '房屋倉庫', claim: '領地倉庫' };
+function containerLabel(o) {
+  const name = (o && (o.name || o.category)) || '未命名容器';
+  return o && o.nickname ? `${name}（${o.nickname}）` : String(name);
+}
+function addItemsToProv(prov, items, source, label) {
+  for (const it of items || []) {
+    const qty = Number(it.quantity) || 0;
+    if (qty <= 0) continue;
+    const key = it.item_type === 'Cargo' ? 'c:' + it.item_id : 'i:' + it.item_id;
+    if (!prov.has(key)) prov.set(key, []);
+    const segs = prov.get(key);
+    const seg = segs.find((s) => s.source === source && s.label === label);
+    if (seg) seg.qty += qty;
+    else segs.push({ source, label, qty });
+  }
+  return prov;
+}
+// 回傳 { totals: Map, prov: Map }：totals 為該來源的持有總量，prov 保留每個容器的出處段。
+function aggregateInventoryProv(data) {
+  const totals = new Map();
+  const prov = new Map();
+  for (const inv of (data && data.inventories) || []) {
+    addItemsToMap(totals, inv.items);
+    addItemsToProv(prov, inv.items, 'personal', containerLabel(inv));
+  }
+  return { totals, prov };
+}
+// 建築版（房屋／領地共用）：seen 去重規則同 aggregateBuildings，同棟建築只在先處理的來源出現。
+function aggregateBuildingsProv(buildings, seen, source) {
+  const totals = new Map();
+  const prov = new Map();
+  for (const b of buildings || []) {
+    const bid = b && b.entity_id != null ? String(b.entity_id) : null;
+    if (bid && seen) {
+      if (seen.has(bid)) continue;
+      seen.add(bid);
+    }
+    addItemsToMap(totals, b && b.items);
+    addItemsToProv(prov, b && b.items, source, containerLabel(b || {}));
+  }
+  return { totals, prov };
+}
+// 合併多個來源的 prov：依傳入順序（personal → housing → claim）串接來源段，同 source+label 合併數量。
+function mergeProvHoldings(provMaps) {
+  const out = new Map();
+  for (const pm of provMaps) {
+    if (!pm) continue;
+    for (const [k, segs] of pm) {
+      if (!out.has(k)) out.set(k, []);
+      const arr = out.get(k);
+      for (const s of segs) {
+        const seg = arr.find((x) => x.source === s.source && x.label === s.label);
+        if (seg) seg.qty += s.qty;
+        else arr.push({ source: s.source, label: s.label, qty: s.qty });
+      }
+    }
+  }
+  return out;
+}
+function sourceStats(map) {
+  let total = 0;
+  for (const v of map.values()) total += v;
+  return { distinct: map.size, total };
 }
 // 名稱搜尋可能回多筆：優先精確比對 username（不分大小寫）；只有一筆時直接用；
 // 多筆且無精確命中時回傳 candidates 讓使用者點選。
@@ -494,19 +583,31 @@ function pickPlayer(players, query) {
 // 部分抵扣時依剩餘需求重算製作次數（runs = ceil(剩餘需求 / 每 run 產出)），
 // 子節點需求以整數運算縮放（子需求 = 每 run 用量 × 剩餘 runs），不用浮點硬乘。
 // 葉節點（基礎道具／直接採集）同樣先抵扣，剩餘量才計入還缺。
+// 持有池是「帶出處的持有」：Map key -> [{source, label, qty}]，來源段已依 personal → housing → claim 排序，
+// 分配時由前往後消耗來源段，並把每個節點實際動用的來源段明細記進 allocations（同容器合併數量）。
 // 回傳：
-//   allocations — 所有被分配到抵扣的節點（依 key 彙總：{key, ent, need, alloc}），供「背包已有成品」清單顯示
+//   allocations — 所有被分配到抵扣的節點（依 key 彙總：{key, ent, need, alloc, sources:[{source, label, qty}]}），供「背包已有成品」清單顯示
 //   rowsCmp     — 與材料總表 rows 對齊的比對結果 {ent, qty(總需求), type, covered(抵扣), lack(還缺), ready}
 let currentCmpRows = null;   // 最近一次規劃在有背包資料時的 rowsCmp（無背包資料時為 null）
 let currentAllocations = []; // 最近一次比對的 allocations
 function allocatePlanNode(node, pool, allocByKey, remaining) {
   let rec = allocByKey.get(node.key);
-  if (!rec) { rec = { key: node.key, ent: node.ent, need: 0, alloc: 0 }; allocByKey.set(node.key, rec); }
+  if (!rec) { rec = { key: node.key, ent: node.ent, need: 0, alloc: 0, sources: new Map() }; allocByKey.set(node.key, rec); }
   rec.need += node.qty;
-  const avail = pool.get(node.key) || 0;
-  const alloc = Math.min(node.qty, avail);
-  if (alloc > 0) { pool.set(node.key, avail - alloc); rec.alloc += alloc; }
-  const rest = node.qty - alloc;
+  let want = node.qty;
+  const segs = pool.get(node.key) || [];
+  for (const seg of segs) {
+    if (want <= 0) break;
+    if (seg.qty <= 0) continue;
+    const take = Math.min(want, seg.qty);
+    seg.qty -= take;
+    want -= take;
+    rec.alloc += take;
+    const sk = seg.source + '|' + seg.label;
+    if (!rec.sources.has(sk)) rec.sources.set(sk, { source: seg.source, label: seg.label, qty: 0 });
+    rec.sources.get(sk).qty += take;
+  }
+  const rest = want;
   if (rest <= 0) return; // 完全抵扣：整個子樹剪除
   if (node.leaf || !node.children.length) {
     remaining.set(node.key, (remaining.get(node.key) || 0) + rest);
@@ -520,8 +621,10 @@ function allocatePlanNode(node, pool, allocByKey, remaining) {
     if (scaledQty > 0) allocatePlanNode({ ...ch, qty: scaledQty }, pool, allocByKey, remaining);
   }
 }
-function comparePlanWithInventory(tree, rows, holdings) {
-  const pool = new Map(holdings || []); // 持有餘額池（不動到 invHoldings 本身）
+function comparePlanWithInventory(tree, rows, provHoldings) {
+  // 持有池：深拷貝來源段（消耗時不動到 invProv 本身）
+  const pool = new Map();
+  for (const [k, segs] of provHoldings || []) pool.set(k, segs.map((s) => ({ ...s })));
   const allocByKey = new Map();
   const remaining = new Map(); // 葉 key -> 抵扣後剩餘需求
   if (tree) allocatePlanNode(tree, pool, allocByKey, remaining);
@@ -529,7 +632,9 @@ function comparePlanWithInventory(tree, rows, holdings) {
     const lack = Math.max(0, remaining.get(ent.key) || 0);
     return { ent, qty, type, covered: qty - lack, lack, ready: lack === 0 };
   });
-  return { rowsCmp, allocations: [...allocByKey.values()].filter((a) => a.alloc > 0) };
+  const allocations = [...allocByKey.values()].filter((a) => a.alloc > 0)
+    .map((a) => ({ key: a.key, ent: a.ent, need: a.need, alloc: a.alloc, sources: [...a.sources.values()].filter((s) => s.qty > 0) }));
+  return { rowsCmp, allocations };
 }
 async function relayFetchJSON(url) {
   const r = await fetch(url);
@@ -548,6 +653,20 @@ function renderInvSummary() {
   if (!invPlayer || !invHoldings) { box.innerHTML = ''; return; }
   const timeStr = invFetchedAt ? invFetchedAt.toLocaleString('zh-TW', { hour12: false }) : '';
   let html = `<p class="inv-player">玩家：<strong>${esc(invPlayer.username)}</strong>（Region ${esc(String(invPlayer.region ?? '—'))}${invPlayer.signed_in ? ' · 在線' : ''}）· 抓取時間：${esc(timeStr)}</p>`;
+  if (invSources) {
+    const fmtSrc = (label, m) => { const s = sourceStats(m); return `${label} ${s.distinct} 種（共 ${s.total.toLocaleString('zh-TW')} 個）`; };
+    const parts = [];
+    if (invSources.personal) parts.push(fmtSrc('個人背包', invSources.personal));
+    if (invSources.housing) parts.push(fmtSrc('房屋倉庫', invSources.housing));
+    if (invClaim && invSources.claim) parts.push(fmtSrc(`領地倉庫「${invClaim.name}」`, invSources.claim));
+    if (parts.length) html += `<p>持有來源：${parts.join(' ／ ')}</p>`;
+  }
+  if (invWarnings.length) {
+    html += `<p class="inv-warn">⚠ ${esc(invWarnings.join('、'))} 抓取失敗，未計入本次比對；其餘來源已照常比對。</p>`;
+  }
+  for (const note of invPermNotes) {
+    html += `<p class="inv-warn">⚠ ${esc(note)}</p>`;
+  }
   if (plannerTarget && currentRows.length) {
     const ready = (currentCmpRows || []).filter((r) => r.ready).length;
     html += `<p>與材料總表比對：<strong>${ready} / ${currentRows.length} 項已備齊</strong>（背包已有的成品會先抵扣其下層需求），總表已加上「持有／抵扣／還缺」欄，被抵扣的成品列在總表上方的「背包已有成品」區。</p>
@@ -570,15 +689,143 @@ function autoCheckFromInventory() {
   runPlanner(); // 重新渲染總表，勾選狀態與進度會依儲存的 todoChecked 還原
   setInvMsg('已依背包自動勾選備齊的項目。');
 }
+// 領地權限檢查：比對玩家在領地成員列的權限旗標，或玩家是否為領地 owner。
+// 成員命中方式：player_entity_id 與玩家全域 entity_id 相等，或 user_name 與 username 不分大小寫相等（擇一命中）。
+// 有權限 = inventory_permission / co_owner_permission / officer_permission 任一為 true，或玩家是領地 owner。
+// members 抓取失敗會 throw（由呼叫端比照來源失敗處理）；claim 詳情抓取失敗只視為無法確認 owner，不整批失敗。
+async function checkClaimAccess(player, claim) {
+  const cid = encodeURIComponent(claim.entity_id);
+  const membersData = await relayFetchJSON(`${RELAY_BASE}/claim/${cid}/members`);
+  const claimData = await relayFetchJSON(`${RELAY_BASE}/claim/${cid}`).catch(() => null);
+  const members = (membersData && membersData.members) || [];
+  const pidStr = String(player.entity_id);
+  const uname = String(player.username || '').toLowerCase();
+  const member = members.find((m) => String(m.player_entity_id) === pidStr
+    || String(m.user_name || '').toLowerCase() === uname);
+  const isOwner = !!claimData && String(claimData.owner_player_entity_id) === pidStr;
+  const allowed = isOwner || !!(member && (member.inventory_permission || member.co_owner_permission || member.officer_permission));
+  return { allowed, memberFound: !!member, isOwner };
+}
 async function loadInventoryFor(player) {
-  setInvMsg(`找到玩家 ${player.username}，正在抓取背包…`);
-  const data = await relayFetchJSON(`${RELAY_BASE}/player/${encodeURIComponent(player.entity_id)}/inventory`);
-  invHoldings = aggregateInventory(data);
+  setInvMsg(`找到玩家 ${player.username}，正在抓取背包與倉庫…`);
+  const pid = encodeURIComponent(player.entity_id);
+  // 個人背包是必要來源，失敗就整批失敗（沿用原行為，錯誤由呼叫端顯示）
+  const personalData = await relayFetchJSON(`${RELAY_BASE}/player/${pid}/inventory`);
+  const personal = aggregateInventoryProv(personalData);
+  const sources = { personal: personal.totals, housing: null, claim: null };
+  const provs = { personal: personal.prov, housing: null, claim: null };
+  const warnings = [];
+  const permNotes = [];
+  const seenBuildings = new Set(); // 建築去重：房屋先處理，領地後處理，同棟只算一次（以房屋為準）
+  // 房屋倉庫：自動一併抓，失敗只警告、略過
+  try {
+    const h = await relayFetchJSON(`${RELAY_BASE}/player/${pid}/housing`);
+    if (h && h.status && h.status !== 'ok') throw new Error(`housing 回應 status=${h.status}`);
+    const hp = aggregateBuildingsProv(h && h.buildings, seenBuildings, 'housing');
+    sources.housing = hp.totals;
+    provs.housing = hp.prov;
+  } catch (e) { warnings.push('房屋倉庫'); }
+  // 領地倉庫：有選定領地才抓；先查權限，有權限才抓 inventory 並計入，無權限註明原因、領地不計入
+  if (invClaim) {
+    try {
+      const access = await checkClaimAccess(player, invClaim);
+      if (!access.allowed) {
+        permNotes.push(`你在領地「${invClaim.name}」沒有倉庫存取權限，領地倉庫未計入`);
+      } else {
+        const c = await relayFetchJSON(`${RELAY_BASE}/claim/${encodeURIComponent(invClaim.entity_id)}/inventory`);
+        const buildings = [];
+        for (const dim of (c && c.dimensions) || []) buildings.push(...(dim.buildings || []));
+        const cp = aggregateBuildingsProv(buildings, seenBuildings, 'claim');
+        sources.claim = cp.totals;
+        provs.claim = cp.prov;
+      }
+    } catch (e) { warnings.push(`領地倉庫「${invClaim.name}」`); }
+  }
+  invSources = sources;
+  invWarnings = warnings;
+  invPermNotes = permNotes;
+  invHoldings = mergeHoldings([sources.personal, sources.housing, sources.claim]);
+  invProv = mergeProvHoldings([provs.personal, provs.housing, provs.claim]);
   invPlayer = player;
   invFetchedAt = new Date();
-  setInvMsg('');
+  const msgs = [];
+  if (warnings.length) msgs.push(`背包已抓取，但 ${warnings.join('、')} 抓取失敗，未計入本次比對。`);
+  for (const n of permNotes) msgs.push(n + '。');
+  setInvMsg(msgs.join(' '));
   renderInvSummary();
   if (plannerTarget) runPlanner(); // 已有規劃時重畫總表，補上持有／還缺欄
+}
+// ---- 領地倉庫（選填）：搜尋領地 → 點選 → 存 localStorage，下次抓背包自動一併抓取 ----
+function loadSavedClaim() {
+  try {
+    const s = localStorage.getItem(INV_CLAIM_LS_KEY);
+    if (!s) return;
+    const o = JSON.parse(s);
+    if (o && o.entity_id) invClaim = { entity_id: String(o.entity_id), name: String(o.name || '') };
+  } catch (e) { /* 忽略 */ }
+}
+function saveClaim() {
+  try {
+    if (invClaim) localStorage.setItem(INV_CLAIM_LS_KEY, JSON.stringify(invClaim));
+    else localStorage.removeItem(INV_CLAIM_LS_KEY);
+  } catch (e) { /* 忽略 */ }
+}
+function renderClaimSelected() {
+  const box = $('#inv-claim-selected');
+  if (!box) return;
+  if (invClaim) {
+    box.innerHTML = `<p>已選領地倉庫：<strong>${esc(invClaim.name)}</strong> <button id="inv-claim-clear" type="button">清除／更換領地</button></p>
+      <p class="note">領地倉庫為成員共用，計入的是領地內可用總量。抓取背包時會自動一併抓取；計入前會先檢查你在該領地的倉庫存取權限，沒有權限就不計入並註明原因。</p>`;
+    $('#inv-claim-clear').addEventListener('click', async () => {
+      invClaim = null;
+      saveClaim();
+      renderClaimSelected();
+      if (invPlayer) { // 已有比對結果時，移除領地來源後重抓重比
+        try { await loadInventoryFor(invPlayer); }
+        catch (err) { setInvMsg('重新抓取失敗：' + err.message, true); }
+      }
+    });
+  } else {
+    box.innerHTML = '<p class="note">尚未選擇領地倉庫（選填）。領地倉庫為成員共用，計入的是領地內可用總量。</p>';
+  }
+}
+async function onSearchClaim() {
+  const input = $('#inv-claim-q');
+  const q = input.value.trim();
+  const box = $('#inv-claim-candidates');
+  box.innerHTML = '';
+  if (!q) { setInvMsg('請先輸入領地名稱關鍵字。', true); input.focus(); return; }
+  const btn = $('#inv-claim-search');
+  btn.disabled = true; btn.textContent = '搜尋中…';
+  try {
+    const claims = await relayFetchJSON(`${RELAY_BASE}/claim?name=${encodeURIComponent(q)}`);
+    if (!Array.isArray(claims) || !claims.length) {
+      setInvMsg(`查無領地「${q}」，請確認名稱是否正確。`, true);
+      return;
+    }
+    setInvMsg(`找到 ${claims.length} 個領地，請點選要計入的領地倉庫：`);
+    box.innerHTML = claims.slice(0, 12).map((c, i) => `<button type="button" data-claim-cand="${i}">${esc(c.name || '')}<span class="sub-name">Region ${esc(String(c.region ?? '—'))} · Tier ${esc(String(c.tier ?? '—'))} · 領主 ${esc(c.owner_player_username || '—')}</span></button>`).join('');
+    box.querySelectorAll('[data-claim-cand]').forEach((b) => b.addEventListener('click', async () => {
+      const c = claims[Number(b.dataset.claimCand)];
+      box.innerHTML = '';
+      invClaim = { entity_id: String(c.entity_id), name: String(c.name || '') };
+      saveClaim();
+      renderClaimSelected();
+      if (invPlayer) { // 已抓過背包：帶入領地倉庫重抓重比
+        const fb = $('#inv-fetch');
+        if (fb) { fb.disabled = true; fb.textContent = '抓取中…'; }
+        try { await loadInventoryFor(invPlayer); }
+        catch (err) { setInvMsg('重新抓取失敗：' + err.message + '（relay 可能暫時無法連線，請稍後再試）', true); }
+        finally { if (fb) { fb.disabled = false; fb.textContent = '抓取背包'; } }
+      } else {
+        setInvMsg(`已選擇領地「${invClaim.name}」，下次抓取背包時會一併計入領地倉庫。`);
+      }
+    }));
+  } catch (err) {
+    setInvMsg('搜尋領地失敗：' + err.message + '（relay 可能暫時無法連線，請稍後再試）', true);
+  } finally {
+    btn.disabled = false; btn.textContent = '搜尋領地';
+  }
 }
 function renderInvCandidates(players) {
   const box = $('#inv-candidates');
@@ -629,6 +876,12 @@ function bindInventory() {
   } catch (e) { /* 忽略 */ }
   $('#inv-fetch').addEventListener('click', onFetchInventory);
   input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') onFetchInventory(); });
+  loadSavedClaim();
+  renderClaimSelected();
+  const claimBtn = $('#inv-claim-search');
+  if (claimBtn) claimBtn.addEventListener('click', onSearchClaim);
+  const claimInput = $('#inv-claim-q');
+  if (claimInput) claimInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') onSearchClaim(); });
 }
 
 let plannerTarget = null;
@@ -649,7 +902,7 @@ function runPlanner() {
   currentCmpRows = null;
   currentAllocations = [];
   if (invHoldings) {
-    cmp = comparePlanWithInventory(tree, rows, invHoldings);
+    cmp = comparePlanWithInventory(tree, rows, invProv);
     currentCmpRows = cmp.rowsCmp;
     currentAllocations = cmp.allocations;
     // 葉材料被完全抵扣（還缺 = 0）→ 同步勾進 todo 勾選（沿用 todoChecked 機制與同一組儲存 key）
@@ -674,12 +927,12 @@ function runPlanner() {
       <ul class="tree">${treeNodeHTML(tree)}</ul>
     </div>
     ${cmp && currentAllocations.length ? `<div class="d-sec owned-sec"><h3>背包已有成品 — 已抵扣（${currentAllocations.length} 項）</h3>
-      <p class="note">以下道具在玩家 ${esc(invPlayer ? invPlayer.username : '')} 的背包中已有存貨，已由樹狀上層先行抵扣：被抵扣成品底下的材料需求會同步扣除，不必重複準備。</p>
+      <p class="note">以下道具在玩家 ${esc(invPlayer ? invPlayer.username : '')} 的持有（個人背包＋房屋倉庫＋已選領地倉庫）中已有存貨，已由樹狀上層先行抵扣：被抵扣成品底下的材料需求會同步扣除，不必重複準備。每項下方註明實際扣除地點（來源與容器）。</p>
       <table class="plan-table todo-table owned-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th class="qty-cell">需求</th><th class="qty-cell">抵扣</th><th>狀態</th></tr></thead>
-      <tbody>${currentAllocations.map((a) => { const e = a.ent; const full = a.alloc >= a.need; return `<tr>
+      <tbody>${currentAllocations.map((a) => { const e = a.ent; const full = a.alloc >= a.need; const srcText = (a.sources || []).map((s) => `${SOURCE_LABEL[s.source] || s.source}『${esc(s.label)}』×${s.qty}`).join('、'); return `<tr>
         <td class="todo-check-cell"><input type="checkbox" checked disabled aria-label="${esc(e ? displayName(e) : a.key)} 已抵扣"></td>
         <td>${e ? `<img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'">` : ''}</td>
-        <td>${e ? esc(displayName(e)) : esc(a.key)}${e && e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
+        <td>${e ? esc(displayName(e)) : esc(a.key)}${e && e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}${srcText ? `<div class="sub-name alloc-src">來自：${srcText}</div>` : ''}</td>
         <td class="qty-cell">× ${a.need}</td>
         <td class="qty-cell">× ${a.alloc}</td>
         <td>${full ? '<span class="tag-ready">完全抵扣</span>' : '<span class="tag-partial">部分抵扣</span>'}</td></tr>`; }).join('')}</tbody></table>
