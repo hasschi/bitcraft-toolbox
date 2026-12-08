@@ -98,6 +98,19 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .suggest div:hover { background: var(--panel-2); }
 .suggest img { width: 28px; height: 28px; object-fit: contain; }
 .p-target { font-size: 15px; margin: 16px 0 8px; }
+/* 可分享連結：複製規劃連結按鈕、詳情返回列表 */
+.plan-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 2px; }
+.plan-actions button {
+  padding: 9px 16px; border-radius: 8px; border: 1px solid var(--gold);
+  background: var(--panel-2); color: #f2d98c; cursor: pointer; font-size: 14px; font-weight: 700;
+}
+.plan-actions button:hover { background: var(--gold); color: #1d1712; }
+.detail-close {
+  display: inline-block; margin-bottom: 12px; padding: 6px 12px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+  cursor: pointer; font-size: 13px;
+}
+.detail-close:hover { border-color: var(--gold); color: #f2d98c; }
 .step { font-size: 13px; padding: 5px 0; border-bottom: 1px dashed #3a2f22; }
 /* 規劃器 v2：最終清單表格 */
 .plan-table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -109,6 +122,57 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .tag-base, .tag-raw { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); white-space: nowrap; }
 .tag-base { color: #f2d98c; border-color: var(--gold); }
 .tag-raw { color: var(--muted); }
+/* 規劃器：材料總表 todo（蒐集追蹤） */
+.todo-progress { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 0 14px; font-size: 14px; }
+.todo-progress #todo-progress-text { font-weight: 700; color: #f2d98c; white-space: nowrap; }
+.todo-bar { flex: 1 1 200px; height: 12px; background: #120e0a; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.todo-bar-fill { height: 100%; width: 0; background: linear-gradient(90deg, #8a6d1f, var(--gold)); transition: width .25s ease; }
+.todo-pct { color: var(--muted); font-weight: 700; min-width: 42px; }
+.todo-progress button {
+  padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px;
+}
+.todo-progress button:hover { border-color: #e64545; color: #e64545; }
+.todo-table { font-size: 15px; }
+.todo-table th, .todo-table td { padding: 11px 10px; }
+.todo-table td img { width: 40px; height: 40px; }
+.todo-table .qty-cell { font-size: 18px; color: #f2d98c; }
+.todo-table .todo-check-cell { width: 52px; text-align: center; }
+.todo-table input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--gold); cursor: pointer; vertical-align: middle; }
+.todo-table tbody tr { transition: opacity .15s ease; }
+.todo-table tbody tr.done { opacity: .48; }
+.todo-table tbody tr.done .todo-name { text-decoration: line-through; }
+.todo-table tbody tr.done .qty-cell { color: var(--muted); }
+/* 規劃器：背包比對 */
+.inv-box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-top: 20px; }
+.inv-box h3 { margin-top: 0; color: #f2d98c; }
+.inv-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.inv-controls input[type="search"] {
+  flex: 1 1 260px; padding: 11px 12px; font-size: 15px; border-radius: 8px;
+  border: 1px solid var(--line); background: #120e0a; color: var(--text);
+}
+.inv-controls button {
+  padding: 11px 20px; border-radius: 8px; border: 1px solid var(--gold);
+  background: var(--gold); color: #1d1712; font-weight: 700; cursor: pointer; font-size: 15px;
+}
+.inv-controls button:disabled { opacity: .6; cursor: wait; }
+.inv-msg { font-size: 14px; line-height: 1.5; min-height: 1.2em; margin: 10px 0 0; }
+.inv-msg.error { color: #e64545; }
+.inv-candidates { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.inv-candidates button {
+  display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 8px 12px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2);
+  color: var(--text); cursor: pointer; font-size: 14px;
+}
+.inv-candidates button:hover { border-color: var(--gold); }
+#inv-summary p { font-size: 14px; line-height: 1.6; margin: 8px 0; }
+#inv-summary .inv-player strong { color: #f2d98c; }
+#inv-summary button {
+  padding: 9px 16px; border-radius: 8px; border: 1px solid var(--gold);
+  background: var(--panel-2); color: #f2d98c; cursor: pointer; font-size: 14px; font-weight: 700;
+}
+#inv-summary button:hover { background: var(--gold); color: #1d1712; }
+.tag-ready { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--rarity-2); color: var(--rarity-2); white-space: nowrap; font-weight: 700; }
 /* 規劃器 v2：樹狀展開 */
 .tree, .tree ul { list-style: none; margin: 0; padding-left: 22px; }
 .tree { padding-left: 0; }

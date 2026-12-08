@@ -145,7 +145,7 @@ function recipeLine(r, qty) {
   return `<li><span>${esc(r.name || r.asset_name || '配方')}</span><span class="qty">產出 ${outs}${qty ? ' · ' + qty : ''}</span></li>`;
 }
 
-function showDetail(itemId) {
+function showDetail(itemId, opts = {}) {
   const it = itemsById.get(itemId);
   if (!it) return;
   const ent = resolveRef({ item_id: itemId, cargo_id: null });
@@ -159,7 +159,7 @@ function showDetail(itemId) {
     if (!e) return '';
     return `<li><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><button type="button" data-goto="${e.kind}:${e.id}">${esc(displayName(e))}</button><span class="qty">× ${inp.quantity}</span></li>`;
   }).join('');
-  $('#detail').innerHTML = itemCardHTML(ent) + `
+  $('#detail').innerHTML = `<button id="detail-close" type="button" class="detail-close">← 返回列表</button>` + itemCardHTML(ent) + `
     <div class="d-sec"><h3>由哪個配方製作</h3>
       ${madeBy.length ? `<ul class="mini-list">${madeBy.slice(0, 10).map((r) => `<li><span>${esc(r.name || r.asset_name)}</span><span class="qty">${r.time_required ? r.time_required + ' 秒' : ''}</span></li>`).join('')}</ul>
       <ul class="mini-list">${madeBy.slice(0, 3).map((r) => inputsHTML(r)).join('')}</ul>` : '<p class="note">沒有配方可以製作（採集／掉落／商店取得）。</p>'}
@@ -171,6 +171,9 @@ function showDetail(itemId) {
     const [kind, id] = b.dataset.goto.split(':');
     if (kind === 'item') { showDetail(Number(id)); $('#detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   }));
+  const closeBtn = $('#detail-close');
+  if (closeBtn) closeBtn.addEventListener('click', closeDetail);
+  if (opts.push !== false) pushItemURL(itemId);
 }
 
 // ---- hover tooltip（仿遊戲：滑鼠移到道具格才顯示） ----
@@ -336,6 +339,197 @@ function treeNodeHTML(node) {
   return `<li><details open><summary>${head} ${rec}</summary><ul>${node.children.map(treeNodeHTML).join('')}</ul></details></li>`;
 }
 
+// ---- 材料總表 todo（蒐集追蹤） ----
+// 勾選狀態存 localStorage，key 依「目標道具 id × 數量」分組：bitcraft-todo-<targetId>x<qty>，
+// 值為已勾選材料 key 的 JSON 陣列（key 格式同 totals："i:<itemId>" 或 "c:<cargoId>"，避免 item/cargo id 撞號）。
+// 重新規劃同一目標同數量時自動還原；數量不同視為另一組規劃。
+let todoStorageKey = null;
+let todoChecked = new Set();
+function todoKeyFor(targetId, qty) { return `bitcraft-todo-${targetId}x${qty}`; }
+function loadTodoChecked(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr.filter((k) => typeof k === 'string'));
+    }
+  } catch (e) { /* localStorage 不可用時不還原 */ }
+  return new Set();
+}
+function saveTodoChecked(storageKey, set) {
+  try {
+    if (set.size) localStorage.setItem(storageKey, JSON.stringify([...set]));
+    else localStorage.removeItem(storageKey);
+  } catch (e) { /* 忽略 */ }
+}
+function bindTodo(total) {
+  const boxes = document.querySelectorAll('#todo-table input[type="checkbox"][data-todo-key]');
+  const update = () => {
+    let done = 0;
+    boxes.forEach((b) => {
+      const tr = b.closest('tr');
+      if (b.checked) { done++; if (tr) tr.classList.add('done'); }
+      else if (tr) tr.classList.remove('done');
+    });
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    const txt = $('#todo-progress-text');
+    if (txt) txt.textContent = `已蒐集 ${done} / ${total} 項`;
+    const fill = $('#todo-bar-fill');
+    if (fill) fill.style.width = pct + '%';
+    const pctEl = $('#todo-pct');
+    if (pctEl) pctEl.textContent = pct + '%';
+  };
+  boxes.forEach((b) => b.addEventListener('change', () => {
+    if (b.checked) todoChecked.add(b.dataset.todoKey);
+    else todoChecked.delete(b.dataset.todoKey);
+    saveTodoChecked(todoStorageKey, todoChecked);
+    update();
+  }));
+  const clearBtn = $('#todo-clear');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    todoChecked.clear();
+    saveTodoChecked(todoStorageKey, todoChecked);
+    boxes.forEach((b) => { b.checked = false; });
+    update();
+  });
+  update();
+}
+
+// ---- 背包比對（社群 relay：relay.bitcraftsync.app，瀏覽器直連，不需 token） ----
+// 流程：GET /player?name=<username> 搜玩家 → GET /player/<entity_id>/inventory 抓全部背包加總持有量。
+// 持有量 key 沿用 totals 格式："i:<itemId>"（Item）／"c:<cargoId>"（Cargo），同 id 的 Item 與 Cargo 分開計。
+// username 只存 localStorage（bitcraft-inventory-username）方便下次自動帶入；不存背包資料本身。
+const RELAY_BASE = 'https://relay.bitcraftsync.app';
+const INV_USER_LS_KEY = 'bitcraft-inventory-username';
+let invHoldings = null;   // Map key -> 持有總量（未抓取時為 null）
+let invPlayer = null;     // { entity_id, username, region, signed_in, ... }
+let invFetchedAt = null;  // Date
+let currentRows = [];     // 最近一次規劃的材料總表 rows（{ent, qty, type}）
+
+function aggregateInventory(data) {
+  const map = new Map();
+  for (const inv of (data && data.inventories) || []) {
+    for (const it of inv.items || []) {
+      const key = it.item_type === 'Cargo' ? 'c:' + it.item_id : 'i:' + it.item_id;
+      map.set(key, (map.get(key) || 0) + (Number(it.quantity) || 0));
+    }
+  }
+  return map;
+}
+// 名稱搜尋可能回多筆：優先精確比對 username（不分大小寫）；只有一筆時直接用；
+// 多筆且無精確命中時回傳 candidates 讓使用者點選。
+function pickPlayer(players, query) {
+  const q = String(query || '').trim().toLowerCase();
+  const exact = players.filter((p) => String(p.username || '').toLowerCase() === q);
+  if (exact.length) return { player: exact[0], candidates: null };
+  if (players.length === 1) return { player: players[0], candidates: null };
+  return { player: null, candidates: players };
+}
+function compareRowsWithInventory(rows, holdings) {
+  return rows.map(({ ent, qty, type }) => {
+    const have = holdings ? (holdings.get(ent.key) || 0) : 0;
+    return { ent, qty, type, have, lack: Math.max(0, qty - have), ready: !!holdings && have >= qty };
+  });
+}
+async function relayFetchJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`relay 回應 HTTP ${r.status}`);
+  return r.json();
+}
+function setInvMsg(text, isError) {
+  const el = $('#inv-msg');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('error', !!isError);
+}
+function renderInvSummary() {
+  const box = $('#inv-summary');
+  if (!box) return;
+  if (!invPlayer || !invHoldings) { box.innerHTML = ''; return; }
+  const timeStr = invFetchedAt ? invFetchedAt.toLocaleString('zh-TW', { hour12: false }) : '';
+  let html = `<p class="inv-player">玩家：<strong>${esc(invPlayer.username)}</strong>（Region ${esc(String(invPlayer.region ?? '—'))}${invPlayer.signed_in ? ' · 在線' : ''}）· 抓取時間：${esc(timeStr)}</p>`;
+  if (plannerTarget && currentRows.length) {
+    const ready = compareRowsWithInventory(currentRows, invHoldings).filter((r) => r.ready).length;
+    html += `<p>與材料總表比對：<strong>${ready} / ${currentRows.length} 項已備齊</strong>，總表已加上「持有／還缺」欄。</p>
+      <button id="inv-autocheck" type="button">依背包自動勾選備齊項</button>`;
+  } else {
+    html += '<p class="note">已抓到背包。請先在上方選擇目標成品並執行規劃，比對結果會顯示在材料總表的「持有／還缺」欄。</p>';
+  }
+  html += '<p class="note">資料來源：relay.bitcraftsync.app（社群 relay 鏡像，可能有延遲）。</p>';
+  box.innerHTML = html;
+  const btn = $('#inv-autocheck');
+  if (btn) btn.addEventListener('click', autoCheckFromInventory);
+}
+function autoCheckFromInventory() {
+  if (!invHoldings || !currentRows.length || !todoStorageKey) return;
+  for (const r of compareRowsWithInventory(currentRows, invHoldings)) {
+    if (r.ready) todoChecked.add(r.ent.key);
+  }
+  saveTodoChecked(todoStorageKey, todoChecked);
+  runPlanner(); // 重新渲染總表，勾選狀態與進度會依儲存的 todoChecked 還原
+  setInvMsg('已依背包自動勾選備齊的項目。');
+}
+async function loadInventoryFor(player) {
+  setInvMsg(`找到玩家 ${player.username}，正在抓取背包…`);
+  const data = await relayFetchJSON(`${RELAY_BASE}/player/${encodeURIComponent(player.entity_id)}/inventory`);
+  invHoldings = aggregateInventory(data);
+  invPlayer = player;
+  invFetchedAt = new Date();
+  setInvMsg('');
+  renderInvSummary();
+  if (plannerTarget) runPlanner(); // 已有規劃時重畫總表，補上持有／還缺欄
+}
+function renderInvCandidates(players) {
+  const box = $('#inv-candidates');
+  box.innerHTML = players.map((p, i) => `<button type="button" data-inv-cand="${i}">${esc(p.username)}<span class="sub-name">Region ${esc(String(p.region ?? '—'))}${p.signed_in ? ' · 在線' : ''}</span></button>`).join('');
+  box.querySelectorAll('[data-inv-cand]').forEach((b) => b.addEventListener('click', async () => {
+    box.innerHTML = '';
+    const btn = $('#inv-fetch');
+    if (btn) { btn.disabled = true; btn.textContent = '抓取中…'; }
+    try { await loadInventoryFor(players[Number(b.dataset.invCand)]); }
+    catch (err) { setInvMsg('抓取背包失敗：' + err.message + '（relay 可能暫時無法連線，請稍後再試）', true); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = '抓取背包'; } }
+  }));
+}
+async function onFetchInventory() {
+  const input = $('#inv-username');
+  const name = input.value.trim();
+  $('#inv-candidates').innerHTML = '';
+  if (!name) { setInvMsg('請先輸入 username。', true); input.focus(); return; }
+  try { localStorage.setItem(INV_USER_LS_KEY, name); } catch (e) { /* 忽略 */ }
+  const btn = $('#inv-fetch');
+  btn.disabled = true; btn.textContent = '抓取中…';
+  setInvMsg('搜尋玩家中…');
+  try {
+    const players = await relayFetchJSON(`${RELAY_BASE}/player?name=${encodeURIComponent(name)}`);
+    if (!Array.isArray(players) || !players.length) {
+      setInvMsg(`查無玩家「${name}」，請確認 username 是否正確。`, true);
+      return;
+    }
+    const { player, candidates } = pickPlayer(players, name);
+    if (!player) {
+      setInvMsg(`找到 ${candidates.length} 位名稱相近的玩家，請點選正確的一位：`);
+      renderInvCandidates(candidates);
+      return;
+    }
+    await loadInventoryFor(player);
+  } catch (err) {
+    setInvMsg('抓取失敗：' + err.message + '（relay 可能暫時無法連線，請稍後再試）', true);
+  } finally {
+    btn.disabled = false; btn.textContent = '抓取背包';
+  }
+}
+function bindInventory() {
+  const input = $('#inv-username');
+  if (!input) return;
+  try {
+    const saved = localStorage.getItem(INV_USER_LS_KEY);
+    if (saved) input.value = saved;
+  } catch (e) { /* 忽略 */ }
+  $('#inv-fetch').addEventListener('click', onFetchInventory);
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') onFetchInventory(); });
+}
+
 let plannerTarget = null;
 function runPlanner() {
   if (!plannerTarget) { $('#p-result').innerHTML = '<p class="note">先在上方搜尋並點選一個成品。</p>'; return; }
@@ -346,7 +540,12 @@ function runPlanner() {
   const ent = resolveRef({ item_id: plannerTarget.id, cargo_id: null });
   $('#p-target').innerHTML = `目標：<strong>${esc(displayName(ent))} × ${qty}</strong>`;
   const rows = [...totals.values()].filter((t) => t.ent).sort((a, b) => (b.qty - a.qty) || displayName(a.ent).localeCompare(displayName(b.ent)));
+  todoStorageKey = todoKeyFor(plannerTarget.id, qty);
+  todoChecked = loadTodoChecked(todoStorageKey);
+  currentRows = rows;
+  const cmp = invHoldings ? compareRowsWithInventory(rows, invHoldings) : null;
   $('#p-result').innerHTML = `
+    <div class="plan-actions"><button id="plan-copy" type="button">🔗 複製此規劃的連結</button><span class="note">連結含目標與數量（?plan=道具id&amp;qty=數量），打開即還原這個規劃畫面。</span></div>
     <div class="d-sec"><h3>最終清單 — 基礎道具與直接採集物（${rows.length} 種）</h3>
       <table class="plan-table"><thead><tr><th></th><th>名稱</th><th>Tier</th><th>類型</th><th class="qty-cell">總數量</th></tr></thead>
       <tbody>${rows.map(({ ent: e, qty: q, type }) => `<tr>
@@ -358,7 +557,27 @@ function runPlanner() {
     </div>
     <div class="d-sec"><h3>展開明細（樹狀）</h3>
       <ul class="tree">${treeNodeHTML(tree)}</ul>
+    </div>
+    <div class="d-sec todo-sec"><h3>材料總表 — 蒐集追蹤（Todo）</h3>
+      <p class="note">把這次規劃需要的全部材料當成待辦清單：蒐集到一項就勾起來。勾選狀態會存在瀏覽器（localStorage），同一目標、同數量重新規劃時自動還原。${cmp && invPlayer ? `目前正與玩家 ${esc(invPlayer.username)} 的背包比對中，見「持有／還缺」欄。` : ''}</p>
+      <div class="todo-progress">
+        <span id="todo-progress-text">已蒐集 0 / ${rows.length} 項</span>
+        <div class="todo-bar"><div id="todo-bar-fill" class="todo-bar-fill"></div></div>
+        <span id="todo-pct" class="todo-pct">0%</span>
+        <button id="todo-clear" type="button">清除勾選</button>
+      </div>
+      <table class="plan-table todo-table" id="todo-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th>Tier</th><th>類型</th><th class="qty-cell">總數量</th>${cmp ? '<th class="qty-cell">持有</th><th class="qty-cell">還缺</th>' : ''}</tr></thead>
+      <tbody>${(cmp || rows).map((r) => { const e = r.ent, q = r.qty, type = r.type; return `<tr${todoChecked.has(e.key) ? ' class="done"' : ''}>
+        <td class="todo-check-cell"><input type="checkbox" data-todo-key="${esc(e.key)}"${todoChecked.has(e.key) ? ' checked' : ''} aria-label="標記 ${esc(displayName(e))} 已蒐集"></td>
+        <td><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"></td>
+        <td class="todo-name">${esc(displayName(e))}${e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
+        <td>${e.tier != null && e.tier >= 0 ? e.tier : '—'}</td>
+        <td><span class="${type === 'base' ? 'tag-base' : 'tag-raw'}">${typeLabel(type)}</span></td>
+        <td class="qty-cell">× ${q}</td>${cmp ? `<td class="qty-cell">${r.have}</td><td class="qty-cell">${r.ready ? `0 <span class="tag-ready">已備齊</span>` : r.lack}</td>` : ''}</tr>`; }).join('')}</tbody></table>
     </div>`;
+  bindTodo(rows.length);
+  bindCopyLink();
+  renderInvSummary();
 }
 function bindPlanner() {
   $('#p-q').addEventListener('input', () => {
@@ -373,10 +592,11 @@ function bindPlanner() {
       $('#p-q').value = zhName(it);
       box.innerHTML = '';
       runPlanner();
+      pushPlanURL();
     }));
   });
-  $('#p-go').addEventListener('click', runPlanner);
-  $('#p-qty').addEventListener('change', () => { if (plannerTarget) runPlanner(); });
+  $('#p-go').addEventListener('click', () => { runPlanner(); pushPlanURL(); });
+  $('#p-qty').addEventListener('change', () => { if (plannerTarget) { runPlanner(); pushPlanURL(); } });
 }
 
 // ---- 基礎道具清單編輯 ----
@@ -427,16 +647,117 @@ function bindBaseEditor() {
 }
 
 // ---- 頁籤 ----
+const TAB_VIEWS = { search: ['tab-search', 'view-search'], planner: ['tab-planner', 'view-planner'], about: ['tab-about', 'view-about'] };
+function activateTab(name) {
+  const target = TAB_VIEWS[name] || TAB_VIEWS.search;
+  document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+  const tabEl = document.getElementById(target[0]);
+  if (tabEl) tabEl.classList.add('active');
+  document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
+  const viewEl = document.getElementById(target[1]);
+  if (viewEl) viewEl.classList.remove('hidden');
+}
 function bindTabs() {
-  const views = { 'tab-search': 'view-search', 'tab-planner': 'view-planner', 'tab-about': 'view-about' };
-  for (const [tab, view] of Object.entries(views)) {
-    $('#' + tab).addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-      $('#' + tab).classList.add('active');
-      document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
-      $('#' + view).classList.remove('hidden');
-    });
+  for (const name of Object.keys(TAB_VIEWS)) {
+    $('#' + TAB_VIEWS[name][0]).addEventListener('click', () => activateTab(name));
   }
+}
+
+// ---- 可分享 URL 路由（History API，只用 query string，GitHub Pages 相容） ----
+// 格式：?plan=<itemId>&qty=<數量>  → 規劃器指定成品的規劃畫面（todo 勾選 key 由同組 targetId×qty 推得，分享打開即對應）
+//       ?item=<itemId>           → 快速查詢頁籤並開啟該道具詳情
+// 開啟詳情／執行規劃（使用者操作）時 pushState 更新網址；載入與 popstate 時依參數還原畫面，不重複 push。
+// 兩種參數同時存在時以 item 優先（詳情連結是自包含的）；規劃連結產生時會清掉 item 參數，反之亦然。
+function routeURL(mutate) {
+  try {
+    const url = new URL(location.href);
+    mutate(url.searchParams);
+    return url;
+  } catch (e) { return null; }
+}
+function pushItemURL(itemId) {
+  const cur = new URLSearchParams(location.search).get('item');
+  if (cur === String(itemId)) return; // 已是同一道具，避免重複歷史紀錄
+  const url = routeURL((p) => { p.set('item', String(itemId)); p.delete('plan'); p.delete('qty'); });
+  if (url) { try { history.pushState({ item: itemId }, '', url); } catch (e) { /* 不支援 pushState 的環境略過 */ } }
+}
+function currentPlanQty() { return Math.max(1, Number(($('#p-qty') || {}).value) || 1); }
+function buildPlanURL() {
+  if (!plannerTarget) return location.href;
+  const url = routeURL((p) => { p.set('plan', String(plannerTarget.id)); p.set('qty', String(currentPlanQty())); p.delete('item'); });
+  return url ? url.toString() : location.href;
+}
+function pushPlanURL() {
+  if (!plannerTarget) return;
+  const params = new URLSearchParams(location.search);
+  if (params.get('plan') === String(plannerTarget.id) && params.get('qty') === String(currentPlanQty()) && !params.has('item')) return;
+  const url = routeURL((p) => { p.set('plan', String(plannerTarget.id)); p.set('qty', String(currentPlanQty())); p.delete('item'); });
+  if (url) { try { history.pushState({ plan: plannerTarget.id, qty: currentPlanQty() }, '', url); } catch (e) { /* 略過 */ } }
+}
+const DETAIL_HINT = '<p class="hint">點一個道具看詳情：屬性、由哪個配方製作、可用於哪些配方。</p>';
+function clearDetail() {
+  document.querySelectorAll('.cell.selected').forEach((c) => c.classList.remove('selected'));
+  const d = $('#detail');
+  if (d) d.innerHTML = DETAIL_HINT;
+}
+// 詳情面板的「返回列表」：清掉詳情並把 item 參數從網址移除（其他參數保留）。
+function closeDetail() {
+  clearDetail();
+  const url = routeURL((p) => p.delete('item'));
+  if (url) { try { history.pushState({}, '', url); } catch (e) { /* 略過 */ } }
+}
+// 依目前 URL 參數還原畫面（初始載入與 popstate 共用；不 pushState）。
+function applyRouteFromURL() {
+  const params = new URLSearchParams(location.search);
+  const itemId = Number(params.get('item'));
+  if (params.has('item') && itemsById.has(itemId)) {
+    activateTab('search');
+    showDetail(itemId, { push: false });
+    return;
+  }
+  const planId = Number(params.get('plan'));
+  if (params.has('plan') && itemsById.has(planId)) {
+    const qty = Math.max(1, parseInt(params.get('qty'), 10) || 1);
+    const it = itemsById.get(planId);
+    plannerTarget = { key: 'i:' + planId, id: planId };
+    activateTab('planner');
+    $('#p-q').value = zhName(it);
+    $('#p-qty').value = qty;
+    runPlanner();
+    return;
+  }
+  // 無有效參數：回查詢頁籤、清掉詳情選取（popstate 回到無參數網址時不留殘影）
+  activateTab('search');
+  clearDetail();
+}
+function bindRouting() {
+  window.addEventListener('popstate', applyRouteFromURL);
+}
+
+// ---- 複製規劃連結 ----
+async function copyPlanLink(btn) {
+  const url = buildPlanURL();
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch (e) { /* clipboard API 不可用時走 fallback */ }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      ta.remove();
+    } catch (e) { ok = false; }
+  }
+  if (!ok) { window.prompt('複製這個連結：', url); return; }
+  const orig = btn.textContent;
+  btn.textContent = '已複製 ✓';
+  setTimeout(() => { btn.textContent = orig; }, 1600);
+}
+function bindCopyLink() {
+  const btn = $('#plan-copy');
+  if (btn) btn.addEventListener('click', () => copyPlanLink(btn));
 }
 
 fetch('data/bitcraft-data.json').then((r) => r.json()).then((d) => {
@@ -449,8 +770,11 @@ fetch('data/bitcraft-data.json').then((r) => r.json()).then((d) => {
   runSearch();
   bindTooltip();
   bindPlanner();
+  bindInventory();
   bindBaseEditor();
   bindTabs();
+  bindRouting();
+  applyRouteFromURL();
   let t;
   $('#q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(runSearch, 150); });
   for (const id of ['f-tier', 'f-tag', 'f-rarity', 'f-skill']) $('#' + id).addEventListener('change', runSearch);

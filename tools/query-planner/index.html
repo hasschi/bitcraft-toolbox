@@ -63,7 +63,7 @@
   <section id="view-planner" class="view hidden">
     <div class="planner-box">
       <h2>製作規劃器</h2>
-      <p class="note">選一個目標成品與數量，從資源蒐集角度遞迴展開到「基礎道具」為止：主表格列出最終需要的基礎道具與直接採集物總量，樹狀明細可看每一層的展開路徑與使用的配方。規劃器只走一般生產配方（排除拆包 Unpack／打包 Package／重鑄 Reroll 路線）。依定案範圍，不顯示建築與技能等級需求。</p>
+      <p class="note">選一個目標成品與數量，從資源蒐集角度遞迴展開到「基礎道具」為止：主表格列出最終需要的基礎道具與直接採集物總量，樹狀明細可看每一層的展開路徑與使用的配方；樹狀明細下方另有「材料總表」，可用 checkbox 像 todo list 一樣勾選追蹤蒐集進度（勾選狀態存瀏覽器，同一目標同數量會自動還原）。規劃器只走一般生產配方（排除拆包 Unpack／打包 Package／重鑄 Reroll 路線）。依定案範圍，不顯示建築與技能等級需求。規劃完成後可用結果上方的「複製此規劃的連結」分享這個規劃（網址含目標與數量，打開即還原同一畫面）；道具詳情也有專屬網址（開啟詳情時網址列會更新），可用瀏覽器上一頁／下一頁切換。</p>
       <div class="planner-controls">
         <input id="p-q" type="search" placeholder="輸入成品名稱搜尋（中文／英文）…" autocomplete="off">
         <div id="p-suggest" class="suggest"></div>
@@ -72,6 +72,18 @@
       </div>
       <p id="p-target" class="p-target"></p>
       <div id="p-result"></div>
+    </div>
+
+    <div class="inv-box">
+      <h3>背包比對（即時資料）</h3>
+      <p class="note">輸入你的遊戲 username，透過社群 relay 抓取你所有背包（口袋、工具腰帶、銀行、貨車、船、倉庫等）的持有量，與上方「材料總表」比對出「持有／還缺」，還能一鍵把已備齊的項目自動勾選。尚未執行規劃時，請先在上方選擇目標成品並開始規劃，再回來比對。</p>
+      <div class="inv-controls">
+        <input id="inv-username" type="search" placeholder="輸入遊戲 username…" autocomplete="off">
+        <button id="inv-fetch" type="button">抓取背包</button>
+      </div>
+      <div id="inv-candidates" class="inv-candidates"></div>
+      <p id="inv-msg" class="inv-msg"></p>
+      <div id="inv-summary"></div>
     </div>
 
     <div class="base-box">
