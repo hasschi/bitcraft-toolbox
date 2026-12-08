@@ -1,0 +1,67 @@
+{
+  "asset_file_counts": {
+    "Item": 8658,
+    "Crafting": 7924,
+    "Equipment": 2244,
+    "Cargo": 689,
+    "Tool": 595,
+    "Weapon": 331,
+    "Clothing": 348,
+    "Food": 414,
+    "Building": 1151,
+    "Skill": 20,
+    "BuildingType": 75,
+    "ToolType": 16,
+    "WeaponType": 7
+  },
+  "parsed_counts": {
+    "items": 8658,
+    "recipes": 7924,
+    "equipment": 2244,
+    "cargo": 689,
+    "tools": 595,
+    "weapons": 331,
+    "foods": 414,
+    "clothing": 348,
+    "skills": 20,
+    "buildings": 1151,
+    "building_types": 75,
+    "tool_types": 16,
+    "weapon_types": 7
+  },
+  "guid_resolution": {
+    "total_refs_checked": 52087,
+    "unresolved": {
+      "recipe_inputs_outputs": 0,
+      "recipe_building_skill_tool_refs": 0,
+      "equipment_item_refs": 0,
+      "index_refs_tool_weapon_food_buff": 23
+    },
+    "note": "Remaining unresolved refs point at categories not fetched in the sparse checkout (Buff, ClaimTech, SecondaryKnowledge, Collectible) and are not needed for recipe input/output or the detail page. Recipe input/output item/cargo refs should be ~0."
+  },
+  "icon_coverage": {
+    "items": {
+      "total": 8658,
+      "resolved": 7826,
+      "rate": 0.9039
+    },
+    "cargo": {
+      "total": 689,
+      "resolved": 688,
+      "rate": 0.9985
+    }
+  },
+  "zh_hant": {
+    "table_entries": 23662,
+    "item_name": {
+      "total": 8658,
+      "hit": 7895,
+      "rate": 0.9119
+    },
+    "item_description": {
+      "total": 4897,
+      "hit": 4897,
+      "rate": 1.0
+    }
+  }
+}

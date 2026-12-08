@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BitCraft 查詢站 — 道具・配方・製作規劃（非官方）</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>BitCraft 查詢站</h1>
+    <p class="subtitle">道具・裝備・配方快速查詢 ＋ 製作規劃器</p>
+  </div>
+  <nav class="tabs">
+    <button id="tab-search" class="tab active" type="button">快速查詢</button>
+    <button id="tab-planner" class="tab" type="button">製作規劃器</button>
+    <button id="tab-about" class="tab" type="button">關於</button>
+  </nav>
+</header>
+
+<main>
+  <p id="loading" class="loading">資料載入中…（bitcraft-data.json，約 15MB）</p>
+
+  <!-- 快速查詢 -->
+  <section id="view-search" class="view">
+    <div class="searchbar">
+      <input id="q" type="search" placeholder="搜尋道具 / 裝備 / 配方…（中文、英文、Tag 都可以）" autocomplete="off">
+    </div>
+    <div class="filters">
+      <label>Tier
+        <select id="f-tier"><option value="">全部</option></select>
+      </label>
+      <label>Tag
+        <select id="f-tag"><option value="">全部</option></select>
+      </label>
+      <label>稀有度
+        <select id="f-rarity">
+          <option value="">全部</option>
+          <option value="0">0</option><option value="1">1</option>
+          <option value="2">2</option><option value="3">3</option>
+          <option value="4">4</option><option value="5">5</option>
+          <option value="6">6</option>
+        </select>
+      </label>
+      <label>製作技能
+        <select id="f-skill"><option value="">全部</option></select>
+      </label>
+      <span id="result-count" class="count"></span>
+    </div>
+
+    <div class="layout">
+      <div class="results-wrap">
+        <div id="results" class="grid"></div>
+      </div>
+      <aside id="detail" class="detail">
+        <p class="hint">點一個道具看詳情：屬性、由哪個配方製作、可用於哪些配方。</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 製作規劃器 v2（展開到基礎道具為止；不列建築與技能等級需求） -->
+  <section id="view-planner" class="view hidden">
+    <div class="planner-box">
+      <h2>製作規劃器</h2>
+      <p class="note">選一個目標成品與數量，從資源蒐集角度遞迴展開到「基礎道具」為止：主表格列出最終需要的基礎道具與直接採集物總量，樹狀明細可看每一層的展開路徑與使用的配方。規劃器只走一般生產配方（排除拆包 Unpack／打包 Package／重鑄 Reroll 路線）。依定案範圍，不顯示建築與技能等級需求。</p>
+      <div class="planner-controls">
+        <input id="p-q" type="search" placeholder="輸入成品名稱搜尋（中文／英文）…" autocomplete="off">
+        <div id="p-suggest" class="suggest"></div>
+        <label>數量 <input id="p-qty" type="number" min="1" value="1"></label>
+        <button id="p-go" type="button">開始規劃</button>
+      </div>
+      <p id="p-target" class="p-target"></p>
+      <div id="p-result"></div>
+    </div>
+
+    <div class="base-box">
+      <h3>基礎道具清單（可編輯）</h3>
+      <p class="note">「基礎道具」＝其生產配方的材料全部是原始物（Cargo 或沒有生產配方的道具）的道具，展開到它為止。目前共 <span id="base-count">0</span> 項。移除某項後，該道具會被繼續展開；新增道具後，展開到它為止。設定存在瀏覽器（localStorage），重新整理後保留，修改後會自動重算目前的規劃。</p>
+      <div class="base-controls">
+        <input id="base-q" type="search" placeholder="篩選清單（中文／英文）…" autocomplete="off">
+        <input id="base-add-q" type="search" placeholder="搜尋道具，加入基礎清單…" autocomplete="off">
+        <div id="base-add-suggest" class="suggest"></div>
+        <button id="base-reset" type="button">重設為預設</button>
+      </div>
+      <div id="base-list" class="base-list"></div>
+    </div>
+  </section>
+
+  <!-- 關於 -->
+  <section id="view-about" class="view hidden">
+    <div class="about-box">
+      <h2>關於本站</h2>
+      <p>本站為非官方粉絲工具站，資料來自 Clockwork Labs 開源的 BitCraftPublic 靜態資料（道具、裝備、配方等），僅供查詢與製作規劃使用。</p>
+      <p>BitCraft Online 及遊戲名稱、圖示、美術、文字等智慧財產權均屬 <strong>Clockwork Labs, Inc.</strong> 所有。本站與 Clockwork Labs 無隸屬、合作或背書關係。</p>
+      <p id="about-stats" class="note"></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  本站為非官方粉絲工具站。BitCraft Online、遊戲名稱、圖示、美術、文字與其他相關智慧財產權均屬 Clockwork Labs, Inc. 所有。本站與 Clockwork Labs 無隸屬、合作或背書關係。
+</footer>
+
+<div id="tooltip" class="tooltip hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>
