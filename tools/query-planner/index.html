@@ -63,7 +63,7 @@
   <section id="view-planner" class="view hidden">
     <div class="planner-box">
       <h2>製作規劃器</h2>
-      <p class="note">選一個目標成品與數量，從資源蒐集角度遞迴展開到「基礎道具」為止：主表格列出最終需要的基礎道具與直接採集物總量，樹狀明細可看每一層的展開路徑與使用的配方；樹狀明細下方另有「材料總表」，可用 checkbox 像 todo list 一樣勾選追蹤蒐集進度（勾選狀態存瀏覽器，同一目標同數量會自動還原）。規劃器只走一般生產配方（排除拆包 Unpack／打包 Package／重鑄 Reroll 路線）。依定案範圍，不顯示建築與技能等級需求。規劃完成後可用結果上方的「複製此規劃的連結」分享這個規劃（網址含目標與數量，打開即還原同一畫面）；道具詳情也有專屬網址（開啟詳情時網址列會更新），可用瀏覽器上一頁／下一頁切換。</p>
+      <p class="note">選一個目標成品與數量，從資源蒐集角度遞迴展開到「基礎道具」為止：主表格列出最終需要的基礎道具與直接採集物總量，樹狀明細可看每一層的展開路徑與使用的配方；樹狀明細下方另有「材料總表」，可用 checkbox 像 todo list 一樣勾選追蹤蒐集進度（勾選狀態存瀏覽器，同一目標同數量會自動還原）。規劃器只走一般生產配方（排除拆包 Unpack／打包 Package／重鑄 Reroll 路線），且 inputs 含有「排除材料」的配方也不採用（預設排除地下城產出的 Hexite 木材殘片與遠古砂漿，可在下方編輯）；預設基礎道具另含瀝青與全部小瓶，展開到它們為止。依定案範圍，不顯示建築與技能等級需求。規劃完成後可用結果上方的「複製此規劃的連結」分享這個規劃（網址含目標與數量，打開即還原同一畫面）；道具詳情也有專屬網址（開啟詳情時網址列會更新），可用瀏覽器上一頁／下一頁切換。</p>
       <div class="planner-controls">
         <input id="p-q" type="search" placeholder="輸入成品名稱搜尋（中文／英文）…" autocomplete="off">
         <div id="p-suggest" class="suggest"></div>
@@ -76,7 +76,7 @@
 
     <div class="inv-box">
       <h3>背包比對（即時資料）</h3>
-      <p class="note">輸入你的遊戲 username，透過社群 relay 抓取你所有背包（口袋、工具腰帶、銀行、貨車、船、倉庫等）的持有量，與上方「材料總表」比對出「持有／還缺」，還能一鍵把已備齊的項目自動勾選。尚未執行規劃時，請先在上方選擇目標成品並開始規劃，再回來比對。</p>
+      <p class="note">輸入你的遊戲 username，透過社群 relay 抓取你所有背包（口袋、工具腰帶、銀行、貨車、船、倉庫等）的持有量，與上方規劃比對出「還缺」多少。比對是樹狀感知的：背包裡已有的中間成品會先抵扣，它底下的材料需求會同步扣除，不必重複準備；被抵扣的成品會列在材料總表上方的「背包已有成品」區，還缺為 0 的材料會自動勾選，也能一鍵勾選全部備齊項。尚未執行規劃時，請先在上方選擇目標成品並開始規劃，再回來比對。</p>
       <div class="inv-controls">
         <input id="inv-username" type="search" placeholder="輸入遊戲 username…" autocomplete="off">
         <button id="inv-fetch" type="button">抓取背包</button>
@@ -96,6 +96,18 @@
         <button id="base-reset" type="button">重設為預設</button>
       </div>
       <div id="base-list" class="base-list"></div>
+    </div>
+
+    <div class="base-box">
+      <h3>排除材料（可編輯）</h3>
+      <p class="note">列在這裡的材料，規劃器選配方時會避開：凡是 inputs 含有排除材料的配方一律不採用，改走其他配方；若某道具因此失去全部可用生產配方，就比照基礎道具停在該道具本身（列入最終清單、標示為基礎道具）。預設排除 Hexite 木材殘片與遠古砂漿（地下城產出，極難獲得）。目前共 <span id="excl-count">0</span> 項。設定存在瀏覽器（localStorage），修改後會自動重算目前的規劃。</p>
+      <div class="base-controls">
+        <input id="excl-q" type="search" placeholder="篩選清單（中文／英文）…" autocomplete="off">
+        <input id="excl-add-q" type="search" placeholder="搜尋道具，加入排除清單…" autocomplete="off">
+        <div id="excl-add-suggest" class="suggest"></div>
+        <button id="excl-reset" type="button">重設為預設</button>
+      </div>
+      <div id="excl-list" class="base-list"></div>
     </div>
   </section>
 

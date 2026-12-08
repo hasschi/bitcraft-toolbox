@@ -173,6 +173,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 }
 #inv-summary button:hover { background: var(--gold); color: #1d1712; }
 .tag-ready { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--rarity-2); color: var(--rarity-2); white-space: nowrap; font-weight: 700; }
+.tag-partial { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--gold); color: #f2d98c; white-space: nowrap; font-weight: 700; }
+.owned-table input[type="checkbox"] { cursor: default; }
 /* 規劃器 v2：樹狀展開 */
 .tree, .tree ul { list-style: none; margin: 0; padding-left: 22px; }
 .tree { padding-left: 0; }

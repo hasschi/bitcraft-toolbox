@@ -205,16 +205,25 @@ function bindTooltip() {
 // ---- 製作規劃器 v2（展開到基礎道具為止） ----
 // 配方選擇：只用「生產配方」集合 — 排除 asset_name 含 Unpack/Package/Reroll 的配方，
 // 以及任一 input/output 是名稱含 Package 的 Cargo 的配方（詳情頁仍顯示全部配方，不受影響）。
-// 同一道具多條生產配方時，確定性排序：show_in_progression 優先 → 材料全為原始物的配方優先
+// 另外，「排除材料」清單（excludedSet，可編輯）內的道具只要出現在配方 inputs，該配方同樣不採用；
+// 某道具因此失去全部可用生產配方時，比照基礎道具當停點（最終表格列它本身、標示「基礎道具」，不再展開）。
+// 同一道具多條可用配方時，確定性排序：show_in_progression 優先 → 材料全為原始物的配方優先
 // （走「從原始物生產」的路線，而非把精煉品拆回去的逆向配方）→ input 種類少 → asset_name 排序。
 // 展開時再加一層：優先選 input 不含目前路徑祖先的配方，避免資料中的循環配方（如粗糙皮革↔精煉粗糙皮革）繞圈；
 // 全部候選都繞圈時才用 path 去重停下，並在樹上標示「循環參照」。
-// 基礎道具：其（選定）生產配方的全部 input 都是原始物（Cargo，或沒有生產配方的道具）且至少 1 個 input。
+// 基礎道具：其（選定）生產配方的全部 input 都是原始物（Cargo，或沒有生產配方的道具）且至少 1 個 input；
+// 另依使用者指定，預設清單額外加入瀝青（Pitch）與全部小瓶（name 含 Vial 的道具）——展開到它們為止，不再往下追。
 // 展開時遇到基礎道具或原始物就停，計入最終表格；用 path 去重防止循環配方無限展開。
-const prodRecipesByOutput = new Map(); // key -> [recipe]（已排序，[0] 為選定配方）
+const prodRecipesByOutput = new Map(); // key -> [recipe]（候選生產配方，已排序；實際選用時再依排除清單過濾）
 let defaultBaseSet = new Set();
 let baseSet = new Set();
-const BASE_LS_KEY = 'bitcraft-planner-base-v2';
+let baseCustomized = false; // 使用者是否自訂過基礎清單（有存檔）；未自訂時，排除清單變更會連動重算預設基礎清單
+const BASE_LS_KEY = 'bitcraft-planner-base-v3'; // v3：預設清單新增瀝青與全部小瓶，故換 key 讓新預設生效
+const EXTRA_BASE_KEYS = ['i:11009']; // 瀝青 Pitch（小瓶類於 computeDefaultBaseSet 依 name 含 'Vial' 自動加入）
+// 排除材料：預設為地下城產出、極難獲得的 Hexite 木材殘片與遠古砂漿；清單可編輯，存 localStorage。
+const DEFAULT_EXCLUDED_KEYS = ['i:1939049017', 'i:1903879412']; // Hexite Wood Fragment、Ancient Mortar
+let excludedSet = new Set(DEFAULT_EXCLUDED_KEYS);
+const EXCLUDED_LS_KEY = 'bitcraft-planner-excluded-v1';
 
 function refKey(ref) { return ref.cargo_id != null ? 'c:' + ref.cargo_id : 'i:' + ref.item_id; }
 function keyToRef(key) {
@@ -248,18 +257,37 @@ function buildPlannerIndex() {
     ((a.inputs || []).length - (b.inputs || []).length) ||
     String(a.asset_name || '').localeCompare(String(b.asset_name || ''));
   for (const list of prodRecipesByOutput.values()) list.sort(cmp);
-  // 基礎道具預設清單
+  computeDefaultBaseSet();
+}
+// 預設基礎清單：自動規則（選定配方的 inputs 全為原始物）＋使用者指定的瀝青與全部小瓶。
+// 排除清單變更後會重算（選定配方可能改變）。
+function computeDefaultBaseSet() {
   defaultBaseSet = new Set();
-  for (const [key, list] of prodRecipesByOutput.entries()) {
+  for (const key of prodRecipesByOutput.keys()) {
     if (key.startsWith('c:')) continue;
-    const r = list[0];
+    const r = chosenRecipe(key);
+    if (!r) continue;
     const ins = r.inputs || [];
     if (ins.length >= 1 && ins.every((inp) => isRawKey(refKey(inp)))) defaultBaseSet.add(key);
   }
+  for (const it of DB.items) {
+    if (String(it.name || '').includes('Vial')) defaultBaseSet.add('i:' + it.id);
+  }
+  for (const k of EXTRA_BASE_KEYS) {
+    if (itemsById.has(Number(k.slice(2)))) defaultBaseSet.add(k);
+  }
+}
+// 配方 inputs 含任一排除材料 → 不採用（與 Unpack/Package/Reroll 排除同層）。
+function recipeUsesExcluded(r) {
+  return (r.inputs || []).some((inp) => excludedSet.has(refKey(inp)));
+}
+function usableRecipes(key) {
+  const list = prodRecipesByOutput.get(key);
+  return list ? list.filter((r) => !recipeUsesExcluded(r)) : [];
 }
 function chosenRecipe(key) {
-  const list = prodRecipesByOutput.get(key);
-  return list && list.length ? list[0] : null;
+  const list = usableRecipes(key);
+  return list.length ? list[0] : null;
 }
 function recipeAllRaw(r) {
   const ins = r.inputs || [];
@@ -267,8 +295,8 @@ function recipeAllRaw(r) {
 }
 // 展開當下選配方：在確定性排序下，優先選 input 不含路徑祖先的配方（避免循環配方繞圈）。
 function chosenRecipeForPath(key, path) {
-  const list = prodRecipesByOutput.get(key);
-  if (!list || !list.length) return null;
+  const list = usableRecipes(key);
+  if (!list.length) return null;
   for (const r of list) {
     const ins = r.inputs || [];
     if (!ins.some((inp) => path.has(refKey(inp)))) return r;
@@ -280,12 +308,14 @@ function isRawKey(key) {
   return !prodRecipesByOutput.has(key);   // 沒有生產配方的道具
 }
 function loadBaseSet() {
+  baseCustomized = false;
   try {
     const raw = localStorage.getItem(BASE_LS_KEY);
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) {
         baseSet = new Set(arr.filter((k) => typeof k === 'string' && k.startsWith('i:') && itemsById.has(Number(k.slice(2)))));
+        baseCustomized = true;
         return;
       }
     }
@@ -293,7 +323,33 @@ function loadBaseSet() {
   baseSet = new Set(defaultBaseSet);
 }
 function saveBaseSet() {
+  baseCustomized = true;
   try { localStorage.setItem(BASE_LS_KEY, JSON.stringify([...baseSet])); } catch (e) { /* 忽略 */ }
+}
+function loadExcludedSet() {
+  try {
+    const raw = localStorage.getItem(EXCLUDED_LS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        excludedSet = new Set(arr.filter((k) => typeof k === 'string' && k.startsWith('i:') && itemsById.has(Number(k.slice(2)))));
+        return;
+      }
+    }
+  } catch (e) { /* localStorage 不可用時用預設 */ }
+  excludedSet = new Set(DEFAULT_EXCLUDED_KEYS);
+}
+function saveExcludedSet() {
+  try { localStorage.setItem(EXCLUDED_LS_KEY, JSON.stringify([...excludedSet])); } catch (e) { /* 忽略 */ }
+}
+// 排除清單變更後：存檔 → 重算預設基礎清單（未自訂基礎清單時連動套用）→ 重畫兩個編輯器 → 有規劃目標時自動重算。
+function onExcludedChanged() {
+  saveExcludedSet();
+  computeDefaultBaseSet();
+  if (!baseCustomized) baseSet = new Set(defaultBaseSet);
+  renderBaseList();
+  renderExcludedList();
+  if (plannerTarget) runPlanner();
 }
 
 // 展開：回傳樹節點。leaf 節點計入最終表格（leafType: 'base' 基礎道具 | 'raw' 直接採集）。
@@ -303,7 +359,13 @@ function expandPlan(key, qty, path) {
   if (key.startsWith('c:')) { node.leaf = true; node.leafType = 'raw'; return node; }
   if (baseSet.has(key)) { node.leaf = true; node.leafType = 'base'; return node; }
   const r = chosenRecipeForPath(key, path);
-  if (!r || !(r.inputs || []).length) { node.leaf = true; node.leafType = 'raw'; return node; }
+  if (!r || !(r.inputs || []).length) {
+    node.leaf = true;
+    // 有候選生產配方、但全被排除材料擋下（或配方無 inputs）→ 比照基礎道具停點，不再展開；
+    // 真的沒有任何生產配方才是直接採集。
+    node.leafType = prodRecipesByOutput.has(key) ? 'base' : 'raw';
+    return node;
+  }
   if (path.has(key)) { node.leaf = true; node.leafType = 'raw'; node.cycle = true; return node; }
   const out = (r.outputs || []).find((o) => refKey(o) === key);
   const outQty = out ? out.quantity : 1;
@@ -425,11 +487,49 @@ function pickPlayer(players, query) {
   if (players.length === 1) return { player: players[0], candidates: null };
   return { player: null, candidates: players };
 }
-function compareRowsWithInventory(rows, holdings) {
-  return rows.map(({ ent, qty, type }) => {
-    const have = holdings ? (holdings.get(ent.key) || 0) : 0;
-    return { ent, qty, type, have, lack: Math.max(0, qty - have), ready: !!holdings && have >= qty };
+// ---- 樹狀感知比對 ----
+// 不是拿背包量直接比最終材料總表，而是由樹根開始 top-down 分配持有量：
+// 每個節點先用該道具的持有餘額抵扣（同一道具出現在多個分支時共用同一個餘額池，
+// 總分配不超過持有量）；節點被完全抵扣時整個子樹剪除、下層不再計入需求；
+// 部分抵扣時依剩餘需求重算製作次數（runs = ceil(剩餘需求 / 每 run 產出)），
+// 子節點需求以整數運算縮放（子需求 = 每 run 用量 × 剩餘 runs），不用浮點硬乘。
+// 葉節點（基礎道具／直接採集）同樣先抵扣，剩餘量才計入還缺。
+// 回傳：
+//   allocations — 所有被分配到抵扣的節點（依 key 彙總：{key, ent, need, alloc}），供「背包已有成品」清單顯示
+//   rowsCmp     — 與材料總表 rows 對齊的比對結果 {ent, qty(總需求), type, covered(抵扣), lack(還缺), ready}
+let currentCmpRows = null;   // 最近一次規劃在有背包資料時的 rowsCmp（無背包資料時為 null）
+let currentAllocations = []; // 最近一次比對的 allocations
+function allocatePlanNode(node, pool, allocByKey, remaining) {
+  let rec = allocByKey.get(node.key);
+  if (!rec) { rec = { key: node.key, ent: node.ent, need: 0, alloc: 0 }; allocByKey.set(node.key, rec); }
+  rec.need += node.qty;
+  const avail = pool.get(node.key) || 0;
+  const alloc = Math.min(node.qty, avail);
+  if (alloc > 0) { pool.set(node.key, avail - alloc); rec.alloc += alloc; }
+  const rest = node.qty - alloc;
+  if (rest <= 0) return; // 完全抵扣：整個子樹剪除
+  if (node.leaf || !node.children.length) {
+    remaining.set(node.key, (remaining.get(node.key) || 0) + rest);
+    return;
+  }
+  const outQty = node.runs > 0 ? node.produced / node.runs : 1; // produced = 每 run 產出 × runs，整除
+  const remRuns = Math.ceil(rest / outQty);
+  for (const ch of node.children) {
+    // ch.qty = 每 run 用量 × 原 runs；改以剩餘 runs 計：每 run 用量 × remRuns（整數運算）
+    const scaledQty = Math.round((ch.qty * remRuns) / node.runs);
+    if (scaledQty > 0) allocatePlanNode({ ...ch, qty: scaledQty }, pool, allocByKey, remaining);
+  }
+}
+function comparePlanWithInventory(tree, rows, holdings) {
+  const pool = new Map(holdings || []); // 持有餘額池（不動到 invHoldings 本身）
+  const allocByKey = new Map();
+  const remaining = new Map(); // 葉 key -> 抵扣後剩餘需求
+  if (tree) allocatePlanNode(tree, pool, allocByKey, remaining);
+  const rowsCmp = rows.map(({ ent, qty, type }) => {
+    const lack = Math.max(0, remaining.get(ent.key) || 0);
+    return { ent, qty, type, covered: qty - lack, lack, ready: lack === 0 };
   });
+  return { rowsCmp, allocations: [...allocByKey.values()].filter((a) => a.alloc > 0) };
 }
 async function relayFetchJSON(url) {
   const r = await fetch(url);
@@ -449,11 +549,11 @@ function renderInvSummary() {
   const timeStr = invFetchedAt ? invFetchedAt.toLocaleString('zh-TW', { hour12: false }) : '';
   let html = `<p class="inv-player">玩家：<strong>${esc(invPlayer.username)}</strong>（Region ${esc(String(invPlayer.region ?? '—'))}${invPlayer.signed_in ? ' · 在線' : ''}）· 抓取時間：${esc(timeStr)}</p>`;
   if (plannerTarget && currentRows.length) {
-    const ready = compareRowsWithInventory(currentRows, invHoldings).filter((r) => r.ready).length;
-    html += `<p>與材料總表比對：<strong>${ready} / ${currentRows.length} 項已備齊</strong>，總表已加上「持有／還缺」欄。</p>
+    const ready = (currentCmpRows || []).filter((r) => r.ready).length;
+    html += `<p>與材料總表比對：<strong>${ready} / ${currentRows.length} 項已備齊</strong>（背包已有的成品會先抵扣其下層需求），總表已加上「持有／抵扣／還缺」欄，被抵扣的成品列在總表上方的「背包已有成品」區。</p>
       <button id="inv-autocheck" type="button">依背包自動勾選備齊項</button>`;
   } else {
-    html += '<p class="note">已抓到背包。請先在上方選擇目標成品並執行規劃，比對結果會顯示在材料總表的「持有／還缺」欄。</p>';
+    html += '<p class="note">已抓到背包。請先在上方選擇目標成品並執行規劃，比對結果會顯示在材料總表的「持有／抵扣／還缺」欄。</p>';
   }
   html += '<p class="note">資料來源：relay.bitcraftsync.app（社群 relay 鏡像，可能有延遲）。</p>';
   box.innerHTML = html;
@@ -462,8 +562,9 @@ function renderInvSummary() {
 }
 function autoCheckFromInventory() {
   if (!invHoldings || !currentRows.length || !todoStorageKey) return;
-  for (const r of compareRowsWithInventory(currentRows, invHoldings)) {
-    if (r.ready) todoChecked.add(r.ent.key);
+  if (!currentCmpRows) runPlanner(); // 尚未比對過時先重算（runPlanner 會產生樹狀比對結果）
+  for (const r of currentCmpRows || []) {
+    if (r.ready) todoChecked.add(r.ent.key); // 勾選所有還缺 = 0 的材料列
   }
   saveTodoChecked(todoStorageKey, todoChecked);
   runPlanner(); // 重新渲染總表，勾選狀態與進度會依儲存的 todoChecked 還原
@@ -543,7 +644,21 @@ function runPlanner() {
   todoStorageKey = todoKeyFor(plannerTarget.id, qty);
   todoChecked = loadTodoChecked(todoStorageKey);
   currentRows = rows;
-  const cmp = invHoldings ? compareRowsWithInventory(rows, invHoldings) : null;
+  // 有背包資料時做樹狀感知比對：背包已有的成品先抵扣其下層需求，還缺以抵扣後為準。
+  let cmp = null;
+  currentCmpRows = null;
+  currentAllocations = [];
+  if (invHoldings) {
+    cmp = comparePlanWithInventory(tree, rows, invHoldings);
+    currentCmpRows = cmp.rowsCmp;
+    currentAllocations = cmp.allocations;
+    // 葉材料被完全抵扣（還缺 = 0）→ 同步勾進 todo 勾選（沿用 todoChecked 機制與同一組儲存 key）
+    let changed = false;
+    for (const r of cmp.rowsCmp) {
+      if (r.ready && !todoChecked.has(r.ent.key)) { todoChecked.add(r.ent.key); changed = true; }
+    }
+    if (changed) saveTodoChecked(todoStorageKey, todoChecked);
+  }
   $('#p-result').innerHTML = `
     <div class="plan-actions"><button id="plan-copy" type="button">🔗 複製此規劃的連結</button><span class="note">連結含目標與數量（?plan=道具id&amp;qty=數量），打開即還原這個規劃畫面。</span></div>
     <div class="d-sec"><h3>最終清單 — 基礎道具與直接採集物（${rows.length} 種）</h3>
@@ -558,22 +673,33 @@ function runPlanner() {
     <div class="d-sec"><h3>展開明細（樹狀）</h3>
       <ul class="tree">${treeNodeHTML(tree)}</ul>
     </div>
+    ${cmp && currentAllocations.length ? `<div class="d-sec owned-sec"><h3>背包已有成品 — 已抵扣（${currentAllocations.length} 項）</h3>
+      <p class="note">以下道具在玩家 ${esc(invPlayer ? invPlayer.username : '')} 的背包中已有存貨，已由樹狀上層先行抵扣：被抵扣成品底下的材料需求會同步扣除，不必重複準備。</p>
+      <table class="plan-table todo-table owned-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th class="qty-cell">需求</th><th class="qty-cell">抵扣</th><th>狀態</th></tr></thead>
+      <tbody>${currentAllocations.map((a) => { const e = a.ent; const full = a.alloc >= a.need; return `<tr>
+        <td class="todo-check-cell"><input type="checkbox" checked disabled aria-label="${esc(e ? displayName(e) : a.key)} 已抵扣"></td>
+        <td>${e ? `<img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'">` : ''}</td>
+        <td>${e ? esc(displayName(e)) : esc(a.key)}${e && e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
+        <td class="qty-cell">× ${a.need}</td>
+        <td class="qty-cell">× ${a.alloc}</td>
+        <td>${full ? '<span class="tag-ready">完全抵扣</span>' : '<span class="tag-partial">部分抵扣</span>'}</td></tr>`; }).join('')}</tbody></table>
+    </div>` : ''}
     <div class="d-sec todo-sec"><h3>材料總表 — 蒐集追蹤（Todo）</h3>
-      <p class="note">把這次規劃需要的全部材料當成待辦清單：蒐集到一項就勾起來。勾選狀態會存在瀏覽器（localStorage），同一目標、同數量重新規劃時自動還原。${cmp && invPlayer ? `目前正與玩家 ${esc(invPlayer.username)} 的背包比對中，見「持有／還缺」欄。` : ''}</p>
+      <p class="note">把這次規劃需要的全部材料當成待辦清單：蒐集到一項就勾起來。勾選狀態會存在瀏覽器（localStorage），同一目標、同數量重新規劃時自動還原。${cmp && invPlayer ? `目前正與玩家 ${esc(invPlayer.username)} 的背包比對中：背包已有的成品會先抵扣其下層需求，見「總需求／持有・抵扣／還缺」欄；還缺為 0 的材料會自動勾選。` : ''}</p>
       <div class="todo-progress">
         <span id="todo-progress-text">已蒐集 0 / ${rows.length} 項</span>
         <div class="todo-bar"><div id="todo-bar-fill" class="todo-bar-fill"></div></div>
         <span id="todo-pct" class="todo-pct">0%</span>
         <button id="todo-clear" type="button">清除勾選</button>
       </div>
-      <table class="plan-table todo-table" id="todo-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th>Tier</th><th>類型</th><th class="qty-cell">總數量</th>${cmp ? '<th class="qty-cell">持有</th><th class="qty-cell">還缺</th>' : ''}</tr></thead>
-      <tbody>${(cmp || rows).map((r) => { const e = r.ent, q = r.qty, type = r.type; return `<tr${todoChecked.has(e.key) ? ' class="done"' : ''}>
+      <table class="plan-table todo-table" id="todo-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th>Tier</th><th>類型</th><th class="qty-cell">${cmp ? '總需求' : '總數量'}</th>${cmp ? '<th class="qty-cell">持有／抵扣</th><th class="qty-cell">還缺</th>' : ''}</tr></thead>
+      <tbody>${(cmp ? cmp.rowsCmp : rows).map((r) => { const e = r.ent, q = r.qty, type = r.type; return `<tr${todoChecked.has(e.key) ? ' class="done"' : ''}>
         <td class="todo-check-cell"><input type="checkbox" data-todo-key="${esc(e.key)}"${todoChecked.has(e.key) ? ' checked' : ''} aria-label="標記 ${esc(displayName(e))} 已蒐集"></td>
         <td><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"></td>
         <td class="todo-name">${esc(displayName(e))}${e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
         <td>${e.tier != null && e.tier >= 0 ? e.tier : '—'}</td>
         <td><span class="${type === 'base' ? 'tag-base' : 'tag-raw'}">${typeLabel(type)}</span></td>
-        <td class="qty-cell">× ${q}</td>${cmp ? `<td class="qty-cell">${r.have}</td><td class="qty-cell">${r.ready ? `0 <span class="tag-ready">已備齊</span>` : r.lack}</td>` : ''}</tr>`; }).join('')}</tbody></table>
+        <td class="qty-cell">× ${q}</td>${cmp ? `<td class="qty-cell">${r.covered}</td><td class="qty-cell">${r.ready ? `0 <span class="tag-ready">已備齊</span>` : r.lack}</td>` : ''}</tr>`; }).join('')}</tbody></table>
     </div>`;
   bindTodo(rows.length);
   bindCopyLink();
@@ -643,6 +769,50 @@ function bindBaseEditor() {
     saveBaseSet();
     renderBaseList();
     if (plannerTarget) runPlanner();
+  });
+}
+
+// ---- 排除材料清單編輯（UI 比照基礎清單編輯器） ----
+function renderExcludedList() {
+  const countEl = $('#excl-count');
+  if (!countEl) return;
+  countEl.textContent = excludedSet.size.toLocaleString();
+  const q = ($('#excl-q').value || '').trim().toLowerCase();
+  const entries = [...excludedSet].map((k) => resolveRef(keyToRef(k))).filter(Boolean)
+    .sort((a, b) => ((a.tier ?? 99) - (b.tier ?? 99)) || displayName(a).localeCompare(displayName(b)));
+  const filtered = q ? entries.filter((e) => `${e.zh} ${e.name}`.toLowerCase().includes(q)) : entries;
+  const shown = filtered.slice(0, 200);
+  $('#excl-list').innerHTML =
+    shown.map((e) => `<div class="base-row"><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-excl-remove="${esc(e.key)}">移除</button></div>`).join('') +
+    (filtered.length > shown.length ? `<p class="note">共 ${filtered.length} 項符合，只顯示前 ${shown.length} 項，用篩選縮小範圍。</p>` : '') +
+    (!filtered.length ? '<p class="note">清單是空的，或沒有符合篩選的項目。</p>' : '');
+}
+function bindExcludedEditor() {
+  if (!$('#excl-list')) return;
+  renderExcludedList();
+  $('#excl-q').addEventListener('input', renderExcludedList);
+  $('#excl-list').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-excl-remove]');
+    if (!btn) return;
+    excludedSet.delete(btn.dataset.exclRemove);
+    onExcludedChanged();
+  });
+  $('#excl-add-q').addEventListener('input', () => {
+    const q = $('#excl-add-q').value.trim().toLowerCase();
+    const box = $('#excl-add-suggest');
+    if (q.length < 2) { box.innerHTML = ''; return; }
+    const hits = DB.items.filter((it) => !excludedSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span></div>`).join('');
+    box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
+      excludedSet.add('i:' + Number(dv.dataset.id));
+      $('#excl-add-q').value = '';
+      box.innerHTML = '';
+      onExcludedChanged();
+    }));
+  });
+  $('#excl-reset').addEventListener('click', () => {
+    excludedSet = new Set(DEFAULT_EXCLUDED_KEYS);
+    onExcludedChanged();
   });
 }
 
@@ -763,6 +933,7 @@ function bindCopyLink() {
 fetch('data/bitcraft-data.json').then((r) => r.json()).then((d) => {
   DB = d;
   indexData(d);
+  loadExcludedSet();
   buildPlannerIndex();
   loadBaseSet();
   buildFilters(d);
@@ -772,6 +943,7 @@ fetch('data/bitcraft-data.json').then((r) => r.json()).then((d) => {
   bindPlanner();
   bindInventory();
   bindBaseEditor();
+  bindExcludedEditor();
   bindTabs();
   bindRouting();
   applyRouteFromURL();
