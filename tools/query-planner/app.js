@@ -889,6 +889,47 @@ function bindInventory() {
   if (claimInput) claimInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') onSearchClaim(); });
 }
 
+// ---- 規劃結果表格排序 ----
+// 點「最終清單」與「材料總表」的欄位標題排序，再點一次切換升／降冪。
+// 狀態存 localStorage（bitcraft-plan-sort），跨規劃與重整保留；預設為總數量由大到小（與舊版行為相同）。
+const PLAN_SORT_KEY = 'bitcraft-plan-sort';
+const SORT_DEFAULT_DIR = { name: 1, tier: 1, type: 1, done: 1, qty: -1, covered: -1, lack: -1 };
+let planSort = (() => {
+  try {
+    const s = JSON.parse(localStorage.getItem(PLAN_SORT_KEY));
+    if (s && typeof s.key === 'string' && (s.dir === 1 || s.dir === -1)) return s;
+  } catch (e) { /* 忽略 */ }
+  return { key: 'qty', dir: -1 };
+})();
+function savePlanSort() { try { localStorage.setItem(PLAN_SORT_KEY, JSON.stringify(planSort)); } catch (e) { /* 忽略 */ } }
+function planSortValue(r, key) {
+  const e = r.ent;
+  switch (key) {
+    case 'name': return displayName(e);
+    case 'tier': return e.tier != null && e.tier >= 0 ? e.tier : -1;
+    case 'type': return r.type === 'base' ? 0 : 1; // 基礎道具排在直接採集前
+    case 'qty': return r.qty;
+    case 'covered': return r.covered || 0;
+    case 'lack': return r.lack != null ? r.lack : r.qty; // 無背包比對時以總數量代替
+    case 'done': return todoChecked.has(e.key) ? 1 : 0; // 升冪＝未完成在前
+    default: return 0;
+  }
+}
+function sortedPlanRows(list) {
+  const { key, dir } = planSort;
+  return [...list].sort((a, b) => {
+    const va = planSortValue(a, key), vb = planSortValue(b, key);
+    const c = (typeof va === 'string' || typeof vb === 'string') ? String(va).localeCompare(String(vb)) : va - vb;
+    if (c !== 0) return c * dir;
+    return (b.qty - a.qty) || displayName(a.ent).localeCompare(displayName(b.ent)); // 次排序固定：數量多在前、再依名稱（不受升降冪影響）
+  });
+}
+function sortTh(key, label, cls) {
+  const active = planSort.key === key;
+  const arrow = active ? (planSort.dir === 1 ? ' ▲' : ' ▼') : '';
+  return `<th class="${cls || ''}${active ? ' sorted' : ''}" data-sort="${key}" title="點擊排序">${label}${arrow}</th>`;
+}
+
 let plannerTarget = null;
 function runPlanner() {
   if (!plannerTarget) { $('#p-result').innerHTML = '<p class="note">先在上方搜尋並點選一個成品。</p>'; return; }
@@ -917,11 +958,13 @@ function runPlanner() {
     }
     if (changed) saveTodoChecked(todoStorageKey, todoChecked);
   }
+  const viewRows = sortedPlanRows(rows);
+  const viewCmpRows = cmp ? sortedPlanRows(cmp.rowsCmp) : null;
   $('#p-result').innerHTML = `
     <div class="plan-actions"><button id="plan-copy" type="button">🔗 複製此規劃的連結</button><span class="note">連結含目標與數量（?plan=道具id&amp;qty=數量），打開即還原這個規劃畫面。</span></div>
     <div class="d-sec"><h3>最終清單 — 基礎道具與直接採集物（${rows.length} 種）</h3>
-      <table class="plan-table"><thead><tr><th></th><th>名稱</th><th>Tier</th><th>類型</th><th class="qty-cell">總數量</th></tr></thead>
-      <tbody>${rows.map(({ ent: e, qty: q, type }) => `<tr>
+      <table class="plan-table"><thead><tr><th></th>${sortTh('name', '名稱')}${sortTh('tier', 'Tier')}${sortTh('type', '類型')}${sortTh('qty', '總數量', 'qty-cell')}</tr></thead>
+      <tbody>${viewRows.map(({ ent: e, qty: q, type }) => `<tr>
         <td><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"></td>
         <td>${esc(displayName(e))}${e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
         <td>${e.tier != null && e.tier >= 0 ? e.tier : '—'}</td>
@@ -943,15 +986,15 @@ function runPlanner() {
         <td>${full ? '<span class="tag-ready">完全抵扣</span>' : '<span class="tag-partial">部分抵扣</span>'}</td></tr>`; }).join('')}</tbody></table>
     </div>` : ''}
     <div class="d-sec todo-sec"><h3>材料總表 — 蒐集追蹤（Todo）</h3>
-      <p class="note">把這次規劃需要的全部材料當成待辦清單：蒐集到一項就勾起來。勾選狀態會存在瀏覽器（localStorage），同一目標、同數量重新規劃時自動還原。${cmp && invPlayer ? `目前正與玩家 ${esc(invPlayer.username)} 的背包比對中：背包已有的成品會先抵扣其下層需求，見「總需求／持有・抵扣／還缺」欄；還缺為 0 的材料會自動勾選。` : ''}</p>
+      <p class="note">把這次規劃需要的全部材料當成待辦清單：蒐集到一項就勾起來。勾選狀態會存在瀏覽器（localStorage），同一目標、同數量重新規劃時自動還原。點欄位標題可排序（完成／名稱／Tier／類型／總需求／持有・抵扣／還缺），再點一次切換升降冪，最終清單同步套用同一排序。${cmp && invPlayer ? `目前正與玩家 ${esc(invPlayer.username)} 的背包比對中：背包已有的成品會先抵扣其下層需求，見「總需求／持有・抵扣／還缺」欄；還缺為 0 的材料會自動勾選。` : ''}</p>
       <div class="todo-progress">
         <span id="todo-progress-text">已蒐集 0 / ${rows.length} 項</span>
         <div class="todo-bar"><div id="todo-bar-fill" class="todo-bar-fill"></div></div>
         <span id="todo-pct" class="todo-pct">0%</span>
         <button id="todo-clear" type="button">清除勾選</button>
       </div>
-      <table class="plan-table todo-table" id="todo-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th>Tier</th><th>類型</th><th class="qty-cell">${cmp ? '總需求' : '總數量'}</th>${cmp ? '<th class="qty-cell">持有／抵扣</th><th class="qty-cell">還缺</th>' : ''}</tr></thead>
-      <tbody>${(cmp ? cmp.rowsCmp : rows).map((r) => { const e = r.ent, q = r.qty, type = r.type; return `<tr${todoChecked.has(e.key) ? ' class="done"' : ''}>
+      <table class="plan-table todo-table" id="todo-table"><thead><tr>${sortTh('done', '完成', 'todo-check-cell')}<th></th>${sortTh('name', '名稱')}${sortTh('tier', 'Tier')}${sortTh('type', '類型')}${sortTh('qty', cmp ? '總需求' : '總數量', 'qty-cell')}${cmp ? sortTh('covered', '持有／抵扣', 'qty-cell') + sortTh('lack', '還缺', 'qty-cell') : ''}</tr></thead>
+      <tbody>${(cmp ? viewCmpRows : viewRows).map((r) => { const e = r.ent, q = r.qty, type = r.type; return `<tr${todoChecked.has(e.key) ? ' class="done"' : ''}>
         <td class="todo-check-cell"><input type="checkbox" data-todo-key="${esc(e.key)}"${todoChecked.has(e.key) ? ' checked' : ''} aria-label="標記 ${esc(displayName(e))} 已蒐集"></td>
         <td><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"></td>
         <td class="todo-name">${esc(displayName(e))}${e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
@@ -964,6 +1007,15 @@ function runPlanner() {
   renderInvSummary();
 }
 function bindPlanner() {
+  $('#p-result').addEventListener('click', (ev) => {
+    const th = ev.target.closest('th[data-sort]');
+    if (!th) return;
+    const key = th.dataset.sort;
+    if (planSort.key === key) planSort.dir = -planSort.dir;
+    else planSort = { key, dir: SORT_DEFAULT_DIR[key] || 1 };
+    savePlanSort();
+    if (plannerTarget) runPlanner();
+  });
   $('#p-q').addEventListener('input', () => {
     const q = $('#p-q').value.trim().toLowerCase();
     const box = $('#p-suggest');
