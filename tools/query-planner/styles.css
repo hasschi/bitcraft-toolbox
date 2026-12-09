@@ -116,6 +116,9 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .plan-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .plan-table th, .plan-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
 .plan-table th { color: #f2d98c; font-size: 13px; }
+.plan-table th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+.plan-table th[data-sort]:hover { color: #ffe9a8; text-decoration: underline; }
+.plan-table th.sorted { color: #ffe9a8; }
 .plan-table td img { width: 32px; height: 32px; object-fit: contain; display: block; }
 .plan-table .qty-cell { text-align: right; font-weight: 700; white-space: nowrap; }
 .sub-name { color: var(--muted); font-size: 12px; }
