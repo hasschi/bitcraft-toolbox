@@ -277,9 +277,19 @@ if (typeof document !== "undefined") {
     }
   }
 
+  /* 角色查詢欄位與 URL ?name= 同步，連結可直接分享／收藏 */
+  let urlTimer = null;
+  function syncUrl(name) {
+    const url = new URL(location.href);
+    if (name) url.searchParams.set("name", name);
+    else url.searchParams.delete("name");
+    history.replaceState(null, "", url);
+  }
+
   function selectPlayer(p) {
     selected = { entity_id: String(p.entity_id), username: p.username, region: p.region };
     $("name").value = p.username;
+    syncUrl(p.username);
     $("toggle").disabled = false;
     localStorage.setItem("bitcraft-dungeon-player", JSON.stringify(selected));
     setStatus(`已選擇 ${p.username}（Region ${p.region}），按「開始追蹤」後去打地城即可。`);
@@ -439,6 +449,15 @@ if (typeof document !== "undefined") {
 
   $("find").onclick = search;
   $("name").addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+  $("name").addEventListener("input", () => {
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(() => syncUrl($("name").value.trim()), 400);
+  });
+  window.addEventListener("popstate", () => {
+    const name = new URLSearchParams(location.search).get("name") || "";
+    $("name").value = name;
+    if (name) search();
+  });
   $("toggle").onclick = () => (running ? stop() : start());
   document.addEventListener("visibilitychange", async () => {
     if (running && document.visibilityState === "visible" && !wakeLock)
