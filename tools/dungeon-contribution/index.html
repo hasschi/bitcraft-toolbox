@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>地城貢獻追蹤 — BitCraft 工具箱（非官方）</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>⚔️ 地城貢獻追蹤</h1>
+    <p class="subtitle">即時貢獻度・loot 門檻・排名（資料來自社群 relay，只讀公開資料）</p>
+  </div>
+  <a class="back" href="../../">← 回工具箱</a>
+</header>
+
+<main>
+  <section class="panel setup">
+    <div class="setup-row">
+      <input id="name" type="search" placeholder="輸入角色名稱…" autocomplete="off">
+      <button id="find" type="button">搜尋角色</button>
+      <button id="toggle" type="button" class="primary" disabled>開始追蹤</button>
+    </div>
+    <div id="matches" class="matches"></div>
+    <p id="status" class="status">輸入角色名稱後搜尋，選好角色即可開始。打地城時開著這一頁就好，不用安裝任何東西。</p>
+  </section>
+
+  <section id="fight" class="panel hidden">
+    <div class="fight-head">
+      <div>
+        <h2 id="enemy-name">等待戰鬥…</h2>
+        <p id="enemy-sub" class="muted"></p>
+      </div>
+      <div class="mine">
+        <span class="mine-label">我的貢獻</span>
+        <span id="my-value">-</span>
+      </div>
+    </div>
+
+    <div id="tier-wrap" class="tier-wrap hidden">
+      <div class="bar"><div id="tier-fill" class="fill"></div><div id="tier-marks"></div></div>
+      <p id="tier-text" class="tier-text"></p>
+    </div>
+
+    <div id="hp-wrap" class="hp-wrap hidden">
+      <p id="hp-text" class="muted"></p>
+      <div class="bar hp"><div id="hp-fill" class="fill"></div></div>
+    </div>
+
+    <h3 id="board-title">即時排名</h3>
+    <table class="board">
+      <thead><tr><th>#</th><th>玩家</th><th>血量</th><th class="num">貢獻</th></tr></thead>
+      <tbody id="board-body"></tbody>
+    </table>
+  </section>
+
+  <section id="history-wrap" class="panel hidden">
+    <h3>本場次紀錄</h3>
+    <table class="board">
+      <thead><tr><th>時間</th><th>敵人</th><th class="num">我的貢獻</th><th>名次</th><th>loot 門檻</th></tr></thead>
+      <tbody id="history-body"></tbody>
+    </table>
+  </section>
+
+  <details class="panel log-wrap">
+    <summary>連線紀錄</summary>
+    <pre id="log"></pre>
+  </details>
+</main>
+
+<footer>
+  本站為非官方粉絲工具站。BitCraft Online、遊戲名稱、圖示、美術、文字與其他相關智慧財產權均屬 Clockwork Labs, Inc. 所有。本站與 Clockwork Labs 無隸屬、合作或背書關係。<br>
+  即時資料來自社群維護的唯讀 relay（relay.bitcraftsync.app），本工具只讀取公開資料表，不碰遊戲客戶端。請自行確認遊戲規則。
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
