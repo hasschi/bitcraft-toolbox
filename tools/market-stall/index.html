@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BitCraft 市集・攤位查詢（非官方）</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>BitCraft 市集・攤位查詢</h1>
+    <p class="subtitle">即時訂閱遊戲公開資料表（社群 relay），9 區市集與攤位一次查</p>
+  </div>
+  <nav class="tabs">
+    <button id="tab-market" class="tab active" type="button">市集</button>
+    <button id="tab-stall" class="tab" type="button">攤位</button>
+  </nav>
+</header>
+
+<main>
+  <div class="searchbar">
+    <input id="q" type="search" placeholder="搜尋道具名稱（中文 / 英文）…" autocomplete="off">
+    <div id="suggest" class="suggest" hidden></div>
+  </div>
+  <div id="selected" class="selected" hidden></div>
+  <div id="region-filter" class="filters" hidden></div>
+  <p id="status" class="status">輸入道具名稱開始查詢。</p>
+
+  <section id="view-market" class="view">
+    <div id="market-summary" class="summary"></div>
+    <h2>賣單</h2>
+    <div class="table-wrap"><table id="sell-table"></table></div>
+    <h2>買單</h2>
+    <div class="table-wrap"><table id="buy-table"></table></div>
+    <div id="pkg-section" hidden>
+      <h2>貨包訂單（Package）</h2>
+      <div class="table-wrap"><table id="pkg-table"></table></div>
+    </div>
+  </section>
+
+  <section id="view-stall" class="view" hidden>
+    <div id="stall-summary" class="summary"></div>
+    <h2>攤位賣出（攤位提供此道具）</h2>
+    <div class="table-wrap"><table id="stall-sell-table"></table></div>
+    <h2>攤位收購（攤位需要此道具）</h2>
+    <div class="table-wrap"><table id="stall-buy-table"></table></div>
+    <p class="note">註：攤位查詢涵蓋 barter stall 訂單；少數建築型商店訂單不在此表內。部署型攤位（Trader Stand）無公開座標，座標欄顯示「—」；室內攤位顯示「室內」。庫存 ∞ 表示訂單未設上限，實際可交易量以攤位庫存為準。</p>
+  </section>
+</main>
+
+<footer>
+  本站為非官方粉絲工具站。BitCraft Online、遊戲名稱、圖示、美術、文字與其他相關智慧財產權均屬 Clockwork Labs, Inc. 所有。本站與 Clockwork Labs 無隸屬、合作或背書關係。市集與攤位資料經社群 relay（relay.bitcraftsync.app）即時讀取遊戲公開資料表，可能因 relay 狀態而延遲或缺漏。
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
