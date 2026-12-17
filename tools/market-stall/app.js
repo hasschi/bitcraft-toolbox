@@ -2,7 +2,9 @@
    市集：sell/buy_order_state 以 item_id 索引查詢，9 區各一條 WS。
    攤位：barter_stall_state 全表 → trade_order_state 以 shop_entity_id 索引訂閱，前端以道具過濾。
    攤位資訊 join：building_state / building_nickname_state / deployable_state_v2 /
-   location_state / claim_state / player_username_state。 */
+   location_state / claim_state / player_username_state。
+   攤位資料以區域為單位快取於 IndexedDB（TTL 5 分鐘，跨重新整理有效）；
+   市集為索引查詢、payload 小，維持即時不快取。 */
 "use strict";
 
 const HOST = "relay.bitcraftsync.app";
@@ -20,8 +22,9 @@ let selected = null;           // {id,t,n,z,tier,r}
 let activeTab = "market";
 let regionOn = new Set(REGIONS.map(r => r.id));
 let marketData = null;         // {sell:[],buy:[],pkgSell:[],pkgBuy:[],failed:[]}
-let stallCache = new Map();    // regionId -> {stalls:Map, orders:[]}
-let stallData = null;          // {sell:[],buy:[],failed:[]}
+let stallCache = new Map();    // regionId -> {stalls:Map, orders:[], ts}
+let stallData = null;          // {sell:[],buy:[],failed:[],meta:[]}
+const STALL_TTL = 5 * 60 * 1000;
 const sortState = {};          // tableId -> {key,dir}
 
 const $ = id => document.getElementById(id);
@@ -195,14 +198,49 @@ async function queryMarket(it) {
   return { sell, buy, pkgSell, pkgBuy, failed, pkg };
 }
 
+/* ---------- 攤位快取（IndexedDB，以區域為單位，TTL 5 分鐘） ---------- */
+let idbPromise = null;
+function idb() {
+  if (!idbPromise) {
+    idbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error("no indexedDB"));
+      const req = indexedDB.open("bitcraft-market-stall", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("stall-regions");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    }).catch(() => null);   // 無 IDB（隱私模式等）時退回純記憶體快取
+  }
+  return idbPromise;
+}
+async function idbGet(regionId) {
+  const db = await idb();
+  if (!db) return null;
+  return new Promise(resolve => {
+    const req = db.transaction("stall-regions").objectStore("stall-regions").get(regionId);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => resolve(null);
+  });
+}
+async function idbPut(regionId, entry) {
+  const db = await idb();
+  if (!db) return;
+  return new Promise(resolve => {
+    const req = db.transaction("stall-regions", "readwrite").objectStore("stall-regions").put(entry, regionId);
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+  });
+}
+// 快取條目：{ts, stalls:[[entityId, info], ...], orders:[...]}（Map 序列化為陣列）
+const serializeRegion = d => ({ ts: d.ts, stalls: [...d.stalls.entries()], orders: d.orders });
+const deserializeRegion = e => ({ ts: e.ts, stalls: new Map(e.stalls), orders: e.orders });
+
 /* ---------- 攤位 ---------- */
 function decodeStacks(arr) {
   // ItemStack JSON: [item_id, quantity, [item_type_variant, []], durability]
   return (arr || []).map(s => ({ id: Number(s[0]), qty: Number(s[1]), type: Array.isArray(s[2]) ? Number(s[2][0]) : 0 }));
 }
 
-async function loadStallRegion(rg) {
-  if (stallCache.has(rg.id)) return stallCache.get(rg.id);
+async function fetchStallRegion(rg) {
   const c = await connectRetry(rg.id);
   try {
     const bs = await c.sub([`SELECT * FROM barter_stall_state`]);
@@ -263,19 +301,42 @@ async function loadStallRegion(rg) {
         e.claim = claimNames[e.claimId] || "—";
       }
     }
-    const data = { stalls: info, orders };
-    stallCache.set(rg.id, data);
-    return data;
+    return { stalls: info, orders, ts: Date.now() };
   } finally { c.close(); }
 }
 
-async function queryStall(it) {
-  const sell = [], buy = [], failed = [];
+/* 回傳 {data, source}；source: "cache"（未過期快取）/ "fetch"（剛抓）/
+   "stale"（抓取失敗、降級用過期快取）。失敗結果不寫入快取。 */
+async function loadStallRegion(rg, force = false) {
+  const now = Date.now();
+  const mem = stallCache.get(rg.id);
+  if (!force && mem && now - mem.ts < STALL_TTL) return { data: mem, source: "cache" };
+  const stored = mem ? null : await idbGet(rg.id);
+  const cached = mem || (stored ? deserializeRegion(stored) : null);
+  if (!force && cached && now - cached.ts < STALL_TTL) {
+    stallCache.set(rg.id, cached);
+    return { data: cached, source: "cache" };
+  }
+  try {
+    const data = await fetchStallRegion(rg);
+    stallCache.set(rg.id, data);
+    idbPut(rg.id, serializeRegion(data));   // 不 await，寫入失敗不影響查詢
+    return { data, source: "fetch" };
+  } catch (e) {
+    if (cached) return { data: cached, source: "stale" };
+    throw e;
+  }
+}
+
+async function queryStall(it, force = false) {
+  const sell = [], buy = [], failed = [], meta = [];
   let done = 0;
   await Promise.all(REGIONS.map(async (rg, i) => {
     await sleep(i * 300);
     try {
-      const { stalls, orders } = await loadStallRegion(rg);
+      const { data, source } = await loadStallRegion(rg, force);
+      const { stalls, orders } = data;
+      meta.push({ region: rg.name, ts: data.ts, source });
       for (const o of orders) {
         const info = stalls.get(o.shop) || {};
         const base = {
@@ -313,11 +374,30 @@ async function queryStall(it) {
         }
       }
     } catch (e) { failed.push(rg.name); }
-    finally { done++; setStatus(`攤位查詢中… ${done}/${REGIONS.length} 區（首次載入較久，之後走快取）`); }
+    finally { done++; setStatus(`攤位查詢中… ${done}/${REGIONS.length} 區`); }
   }));
   const byPrice = (a, b) => (a.unitPrice ?? Infinity) - (b.unitPrice ?? Infinity);
   sell.sort(byPrice); buy.sort((a, b) => (b.unitPrice ?? -1) - (a.unitPrice ?? -1));
-  return { sell, buy, failed };
+  return { sell, buy, failed, meta };
+}
+
+function stallStatusText(d) {
+  const age = ts => {
+    const m = Math.floor((Date.now() - ts) / 60000);
+    return m < 1 ? "不到 1 分鐘前" : `${m} 分鐘前`;
+  };
+  const parts = [];
+  if (d.meta.length) {
+    const oldest = Math.min(...d.meta.map(m => m.ts));
+    const stale = d.meta.filter(m => m.source === "stale");
+    const fetched = d.meta.filter(m => m.source === "fetch").length;
+    if (stale.length) parts.push(`攤位資料：${stale.map(m => m.region).join("、")} 區更新失敗，顯示舊快取（${age(Math.min(...stale.map(m => m.ts)))}）`);
+    else if (fetched === d.meta.length) parts.push("攤位資料：剛更新");
+    else if (fetched === 0) parts.push(`攤位資料：快取（${age(oldest)}）`);
+    else parts.push(`攤位資料：部分更新、部分快取（最舊 ${age(oldest)}）`);
+  }
+  if (d.failed.length) parts.push(`${d.failed.join("、")} 區連線失敗，結果可能不完整`);
+  return parts.join("；") + "。";
 }
 
 /* ---------- 表格渲染（可排序） ---------- */
@@ -420,7 +500,7 @@ function renderStall() {
 }
 
 /* ---------- 流程 ---------- */
-async function runQuery() {
+async function runQuery(forceStall = false) {
   if (!selected) return;
   if (activeTab === "market") {
     if (!marketData) {
@@ -432,12 +512,10 @@ async function runQuery() {
     }
     renderMarket();
   } else {
-    if (!stallData) {
-      setStatus("攤位查詢中…");
-      stallData = await queryStall(selected);
-      setStatus(stallData.failed.length
-        ? `完成，但 ${stallData.failed.join("、")} 區連線失敗，結果可能不完整。`
-        : "攤位查詢完成（9 區）。");
+    if (!stallData || forceStall) {
+      setStatus(forceStall ? "攤位資料重新整理中…" : "攤位查詢中…");
+      stallData = await queryStall(selected, forceStall);
+      setStatus(stallStatusText(stallData));
     }
     renderStall();
   }
@@ -449,6 +527,7 @@ function switchTab(tab) {
   $("tab-stall").classList.toggle("active", tab === "stall");
   $("view-market").hidden = tab !== "market";
   $("view-stall").hidden = tab !== "stall";
+  $("refresh-stall").hidden = tab !== "stall";
   runQuery();
 }
 
@@ -470,6 +549,7 @@ function buildRegionFilter() {
   });
   $("tab-market").onclick = () => switchTab("market");
   $("tab-stall").onclick = () => switchTab("stall");
+  $("refresh-stall").onclick = () => { if (selected) runQuery(true); };
   setStatus("道具索引載入中…");
   await loadIndex();
   setStatus("輸入道具名稱開始查詢。");

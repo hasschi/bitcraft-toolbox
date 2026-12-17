@@ -17,6 +17,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 1.2rem 1rem 2rem; }
 .filters { margin-top: .8rem; display: flex; flex-wrap: wrap; gap: .4rem .9rem; color: #bdb7a6; font-size: .9rem; }
 .filters label { cursor: pointer; }
 .status { color: #a49e8d; font-size: .92rem; min-height: 1.2em; }
+.status-row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.refresh-btn { background: #22262f; color: #bdb7a6; border: 1px solid #3a3f4d; border-radius: 6px; padding: .3rem .8rem; font-size: .85rem; cursor: pointer; }
+.refresh-btn:hover { color: #e8c97a; border-color: #c8a95c; }
 .summary { display: flex; flex-wrap: wrap; gap: 1rem; margin: .6rem 0 1rem; }
 .summary .card { background: #22262f; border: 1px solid #3a3f4d; border-radius: 8px; padding: .7rem 1rem; min-width: 130px; }
 .summary .card .k { color: #8a8577; font-size: .8rem; }

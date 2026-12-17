@@ -25,7 +25,7 @@
   </div>
   <div id="selected" class="selected" hidden></div>
   <div id="region-filter" class="filters" hidden></div>
-  <p id="status" class="status">輸入道具名稱開始查詢。</p>
+  <p class="status-row"><span id="status" class="status">輸入道具名稱開始查詢。</span><button id="refresh-stall" class="refresh-btn" type="button" hidden>重新整理攤位資料</button></p>
 
   <section id="view-market" class="view">
     <div id="market-summary" class="summary"></div>
@@ -45,7 +45,7 @@
     <div class="table-wrap"><table id="stall-sell-table"></table></div>
     <h2>攤位收購（攤位需要此道具）</h2>
     <div class="table-wrap"><table id="stall-buy-table"></table></div>
-    <p class="note">註：攤位查詢涵蓋 barter stall 訂單；少數建築型商店訂單不在此表內。部署型攤位（Trader Stand）無公開座標，座標欄顯示「—」；室內攤位顯示「室內」。庫存 ∞ 表示訂單未設上限，實際可交易量以攤位庫存為準。</p>
+    <p class="note">註：攤位資料以區域為單位快取 5 分鐘（狀態列顯示資料時間，可按「重新整理攤位資料」強制更新）；市集查詢為即時。攤位查詢涵蓋 barter stall 訂單；少數建築型商店訂單不在此表內。部署型攤位（Trader Stand）無公開座標，座標欄顯示「—」；室內攤位顯示「室內」。庫存 ∞ 表示訂單未設上限，實際可交易量以攤位庫存為準。</p>
   </section>
 </main>
 
