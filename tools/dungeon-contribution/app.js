@@ -38,12 +38,14 @@ class TrackerCore {
     this.requestedNames = new Set();
     this.requestedHp = new Set();
     this.history = [];             // 已結束戰鬥的結算紀錄
-    this.lastFinished = null;
+    this.lastFinished = null;      // 最近一次確認擊殺/結算的紀錄
+    this.lastReset = null;         // 最近一次脫戰重置（怪物未死）的紀錄
+    this.goneEnemies = new Set();  // 已收到 enemy_state/health_state 刪除的敵人（死亡/despawn）
   }
 
   resetLive() {
     this.fights.clear(); this.rivals.clear(); this.health.clear(); this.peakHp.clear();
-    this.requestedNames.clear(); this.requestedHp.clear();
+    this.requestedNames.clear(); this.requestedHp.clear(); this.goneEnemies.clear();
   }
 
   enemyIds() { return [...new Set([...this.fights.values()].map(f => f.enemy))]; }
@@ -117,16 +119,29 @@ class TrackerCore {
     if (tabs.has("player_username_state"))
       for (const r of tabs.get("player_username_state").ins)
         if (r.username) this.names.set(normId(r.entity_id), r.username);
-    if (tabs.has("health_state"))
+    if (tabs.has("health_state")) {
       for (const r of tabs.get("health_state").ins) {
         if (typeof r.health !== "number") continue;
         const id = normId(r.entity_id);
         this.health.set(id, r.health);
         this.peakHp.set(id, Math.max(this.peakHp.get(id) || 0, r.health));
       }
-    if (tabs.has("enemy_state"))
-      for (const r of tabs.get("enemy_state").ins)
-        this.enemyType.set(normId(r.entity_id), Number(normId(r.enemy_type)));
+      // health_state 列被刪除 = 實體被 delete_entity 清除（死亡/despawn 的訊號）；
+      // update 是同訊息 delete+insert，同 id 有 insert 的不算消失
+      const hpIns = new Set(tabs.get("health_state").ins.map(r => normId(r.entity_id)));
+      for (const r of tabs.get("health_state").del)
+        if (!hpIns.has(normId(r.entity_id))) this.goneEnemies.add(normId(r.entity_id));
+    }
+    if (tabs.has("enemy_state")) {
+      for (const r of tabs.get("enemy_state").ins) {
+        const id = normId(r.entity_id);
+        this.enemyType.set(id, Number(normId(r.enemy_type)));
+        this.goneEnemies.delete(id);
+      }
+      const enIns = new Set(tabs.get("enemy_state").ins.map(r => normId(r.entity_id)));
+      for (const r of tabs.get("enemy_state").del)
+        if (!enIns.has(normId(r.entity_id))) this.goneEnemies.add(normId(r.entity_id));
+    }
     if (tabs.has("contribution_state")) {
       const { ins, del } = tabs.get("contribution_state");
       const newIds = new Set(ins.map(r => normId(r.entity_id)));
@@ -140,6 +155,12 @@ class TrackerCore {
     const rid = normId(r.entity_id), pid = normId(r.player_entity_id),
           en = normId(r.enemy_entity_id), val = Number(r.contribution);
     if (pid !== this.playerId) {
+      if (deleted) {
+        // 對手貢獻列被刪除必須移除，否則上一場分數會帶進下一場
+        const board = this.rivals.get(en);
+        if (board) { board.delete(pid); if (board.size === 0) this.rivals.delete(en); }
+        return;
+      }
       if (!this.rivals.has(en)) this.rivals.set(en, new Map());
       this.rivals.get(en).set(pid, val);
       return;
@@ -150,7 +171,33 @@ class TrackerCore {
     } else if (this.fights.has(rid)) {
       const fight = this.fights.get(rid);
       fight.value = val;
-      this.finish(rid, fight);
+      // 貢獻列被刪除有兩種原因（伺服端原始碼確認）：
+      // 1) 怪物死亡/despawn：roll_all 結算後 clear，同交易刪除 enemy_state/health_state
+      // 2) 脫戰重置 idle_reset：怪物還活著、脫離戰鬥就 clear 全部貢獻，不結算
+      // 只有確認怪物已消失或血量歸零才算最終結算；其餘（血量 >0 或未知）保守視為重置。
+      const hp = this.health.get(fight.enemy);
+      if (this.goneEnemies.has(fight.enemy) || (hp !== undefined && hp <= 0))
+        this.finish(rid, fight);
+      else
+        this.resetFight(rid, fight);
+    }
+  }
+
+  /* 脫戰重置：怪物未死亡，分數全清、不結算、不顯示最終排名 */
+  resetFight(rid, fight) {
+    this.fights.delete(rid);
+    const etype = this.enemyType.get(fight.enemy);
+    const info = this.enemies.get(etype) || {};
+    const rows = this.boardRows(fight.enemy, fight.value);
+    this.lastReset = {
+      at: new Date(), enemy: info.name || `敵人 ${fight.enemy}`, tier: info.tier ?? null,
+      value: fight.value, rank: rows.find(r => r.me).rank, players: rows.length,
+      board: rows,
+    };
+    this.rivals.delete(fight.enemy);
+    if (this.fights.size === 0) {
+      this.health.clear(); this.peakHp.clear();
+      this.requestedNames.clear(); this.requestedHp.clear();
     }
   }
 
@@ -201,6 +248,7 @@ class TrackerCore {
     };
     this.history.unshift(entry);
     this.lastFinished = entry;
+    this.lastReset = null;
     this.rivals.delete(fight.enemy);
     if (this.fights.size === 0) {
       this.health.clear(); this.peakHp.clear();
@@ -209,14 +257,15 @@ class TrackerCore {
   }
 
   snapshot() {
-    if (this.fights.size === 0) return { fight: null, finished: this.lastFinished, history: this.history };
+    if (this.fights.size === 0)
+      return { fight: null, finished: this.lastFinished, reset: this.lastReset, history: this.history };
     const fight = [...this.fights.values()].pop();
     const etype = this.enemyType.get(fight.enemy);
     const info = this.enemies.get(etype) || {};
     const hp = this.health.get(fight.enemy);
     const maxHp = Math.max(info.maxHealth || 0, this.peakHp.get(fight.enemy) || 0) || null;
     return {
-      finished: this.lastFinished, history: this.history,
+      finished: this.lastFinished, reset: this.lastReset, history: this.history,
       fight: {
         enemy: info.name || "辨識敵人中…", identified: etype !== undefined && !!info.name,
         tier: info.tier ?? null, value: fight.value,
@@ -389,7 +438,7 @@ if (typeof document !== "undefined") {
   function render() {
     if (!core) return;
     const snap = core.snapshot();
-    const f = snap.fight, fin = snap.finished;
+    const f = snap.fight, fin = snap.finished, rst = snap.reset;
     if (f) {
       $("enemy-name").textContent = f.enemy;
       $("enemy-sub").textContent = f.tier !== null ? `怪物 Tier ${f.tier}` : "";
@@ -421,6 +470,14 @@ if (typeof document !== "undefined") {
       } else $("hp-wrap").classList.add("hidden");
       $("board-title").textContent = `即時排名（${f.board.length} 人）`;
       renderBoard(f.board);
+    } else if (rst) {
+      $("enemy-name").textContent = `上一場已重置：${rst.enemy}`;
+      $("enemy-sub").textContent = "怪物未死亡（脫戰重置），分數已清除，不結算。";
+      $("my-value").textContent = fmt(rst.value);
+      $("tier-wrap").classList.add("hidden");
+      $("hp-wrap").classList.add("hidden");
+      $("board-title").textContent = "重置前分數（非最終排名）";
+      renderBoard(rst.board);
     } else if (fin) {
       $("enemy-name").textContent = `上一場：${fin.enemy}`;
       $("enemy-sub").textContent = `最終名次 ${fin.rank} / ${fin.players}`;
