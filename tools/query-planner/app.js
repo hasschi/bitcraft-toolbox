@@ -1307,22 +1307,35 @@ function bindCost(outputMap) {
   window.addEventListener('resize', closeFromMenus);
   document.addEventListener('scroll', closeFromMenus, true);
   const q = $('#cost-q'), box = $('#cost-suggest');
-  q.addEventListener('input', () => {
-    const s = q.value.trim().toLowerCase();
-    if (!s) { box.innerHTML = ''; box.style.display = 'none'; return; }
-    const hits = costCraftables
-      .map((k) => costEnt(k))
-      .filter((e) => e && `${e.zh} ${e.name}`.toLowerCase().includes(s))
-      .slice(0, 10);
-    box.innerHTML = hits.map((e) => `<div data-cost-add="${e.key}">${entHTML(e.key)} <span class="sub-name">${esc(e.name)}</span></div>`).join('');
-    box.style.display = hits.length ? '' : 'none';
+  let suggestHits = [], suggestShown = 10;
+  function renderSuggest() {
+    const shown = suggestHits.slice(0, suggestShown);
+    const remain = suggestHits.length - shown.length;
+    box.innerHTML = shown.map((e) => `<div data-cost-add="${e.key}">${entHTML(e.key)} <span class="sub-name">${esc(e.name)}</span></div>`).join('')
+      + (remain > 0 ? `<div data-cost-more class="cost-more">顯示更多（還有 ${remain} 筆，共 ${suggestHits.length} 筆）</div>` : '');
+    box.style.display = suggestHits.length ? '' : 'none';
     box.querySelectorAll('[data-cost-add]').forEach((d) => d.addEventListener('click', () => {
       const key = d.dataset.costAdd;
       const options = costEngine.chainOptions(key);
       costState.rows.push({ key, qty: 1, fromKey: options.length ? options[options.length - 1] : null });
       saveCostState(); renderCostRows();
-      q.value = ''; box.innerHTML = ''; box.style.display = 'none';
+      q.value = ''; suggestHits = []; box.innerHTML = ''; box.style.display = 'none';
     }));
+    const more = box.querySelector('[data-cost-more]');
+    if (more) more.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      suggestShown += 20;
+      renderSuggest();
+    });
+  }
+  q.addEventListener('input', () => {
+    const s = q.value.trim().toLowerCase();
+    if (!s) { suggestHits = []; box.innerHTML = ''; box.style.display = 'none'; return; }
+    suggestHits = costCraftables
+      .map((k) => costEnt(k))
+      .filter((e) => e && `${e.zh} ${e.name}`.toLowerCase().includes(s));
+    suggestShown = 10;
+    renderSuggest();
   });
 }
 
