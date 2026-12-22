@@ -15,6 +15,7 @@
   <nav class="tabs">
     <button id="tab-search" class="tab active" type="button">快速查詢</button>
     <button id="tab-planner" class="tab" type="button">製作規劃器</button>
+    <button id="tab-cost" class="tab" type="button">成本計算</button>
     <button id="tab-about" class="tab" type="button">關於</button>
   </nav>
 </header>
@@ -120,6 +121,32 @@
     </div>
   </section>
 
+  <!-- 成本計算 -->
+  <section id="view-cost" class="view hidden">
+    <div class="planner-box">
+      <h2>成本計算</h2>
+      <p class="note">推算製作物從上游原料到成品的總 effort（人力）與成本：總成本 ＝ 總 effort × effort 單價 ＋ 購買消耗品（木工砂紙等 Trade Good）成本。數量以分數比例換算（例如 1.5 個樹幹），不進位到整數製作次數；Output 類配方依機率表的期望產出量換算（副產物不計入）。「從」欄位選擇起算材料：選定的材料視為已取得，其上游 effort 不計，其餘材料分支照常全額計算；預設從最上游原料起算。僅列 effort ≥ 2 的製作物，排除 Package／Unpack／Reroll 配方、建築物配方與含不可獲取資源（排除材料）的配方。</p>
+      <div class="planner-controls">
+        <input id="cost-q" type="search" placeholder="搜尋製作物加入成本表（中文／英文）…" autocomplete="off">
+        <div id="cost-suggest" class="suggest"></div>
+        <label>effort 單價（元） <input id="cost-effort-price" type="number" min="0" step="0.01" value="0.05"></label>
+      </div>
+      <div id="cost-consumables" class="cost-consumables"></div>
+      <div class="cost-table-wrap">
+        <table class="cost-table">
+          <thead>
+            <tr>
+              <th>成品</th><th>數量</th><th>從</th><th>總 effort</th><th>勞力成本</th><th>消耗品成本</th><th>總成本</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="cost-rows"></tbody>
+          <tfoot id="cost-foot"></tfoot>
+        </table>
+        <p id="cost-empty" class="note">尚未加入任何製作物，請用上方搜尋加入（例如「木板」）。</p>
+      </div>
+    </div>
+  </section>
+
   <!-- 關於 -->
   <section id="view-about" class="view hidden">
     <div class="about-box">
@@ -136,6 +163,7 @@
 </footer>
 
 <div id="tooltip" class="tooltip hidden"></div>
+<script src="cost-core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
