@@ -118,7 +118,8 @@
       const entry = chosenEntry(key, path);
       if (!entry || !(entry.recipe.inputs || []).length) return zero; // 原始物
       const runs = qty / entry.outQty;
-      const out = { effort: runs * (entry.recipe.actions_required || 0), consumables: new Map() };
+      // 被動配方（熔爐等，effort 固定 1）不計勞力；材料分支（含燃料）照常往上算
+      const out = { effort: entry.recipe.is_passive ? 0 : runs * (entry.recipe.actions_required || 0), consumables: new Map() };
       const nextPath = new Set(path); nextPath.add(key);
       for (const inp of entry.recipe.inputs) {
         const n = normalizeRef(inp);
