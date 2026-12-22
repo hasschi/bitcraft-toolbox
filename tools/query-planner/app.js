@@ -22,7 +22,8 @@ function zhDesc(e) { return (e && e.zh && e.zh.description) || (e && e.descripti
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 function resolveRef(ref) {
-  if (ref.cargo_id != null) {
+  // ref 真身由 type 決定（0=Item、1=Cargo）；部分靜態資料同時帶 item_id 與 cargo_id
+  if (ref.type === 1 || (ref.type == null && ref.cargo_id != null)) {
     const c = cargoById.get(ref.cargo_id);
     return c ? { key: 'c:' + c.id, kind: 'cargo', id: c.id, name: c.name, zh: zhName(c), desc: zhDesc(c), tier: c.tier, tag: c.tag, rarity: c.rarity, icon: iconPath(c.icon), raw: c } : null;
   }
@@ -41,7 +42,7 @@ function indexData(d) {
   for (const r of d.recipes) {
     if (!r.outputs || !r.outputs.length) continue; // 3 個無 output 的配方已排除
     for (const o of r.outputs) {
-      const k = o.cargo_id != null ? 'c:' + o.cargo_id : 'i:' + o.item_id;
+      const k = (o.type === 1 || (o.type == null && o.cargo_id != null)) ? 'c:' + o.cargo_id : 'i:' + o.item_id;
       if (!recipesByOutput.has(k)) recipesByOutput.set(k, []);
       recipesByOutput.get(k).push(r);
     }
@@ -226,7 +227,11 @@ const DEFAULT_EXCLUDED_KEYS = ['i:1939049017', 'i:1903879412']; // Hexite Wood F
 let excludedSet = new Set(DEFAULT_EXCLUDED_KEYS);
 const EXCLUDED_LS_KEY = 'bitcraft-planner-excluded-v1';
 
-function refKey(ref) { return ref.cargo_id != null ? 'c:' + ref.cargo_id : 'i:' + ref.item_id; }
+function refKey(ref) {
+  if (ref.type === 1) return 'c:' + ref.cargo_id;
+  if (ref.type === 0) return 'i:' + ref.item_id;
+  return ref.cargo_id != null ? 'c:' + ref.cargo_id : 'i:' + ref.item_id;
+}
 function keyToRef(key) {
   const [kind, id] = key.split(':');
   return kind === 'c' ? { item_id: null, cargo_id: Number(id) } : { item_id: Number(id), cargo_id: null };
@@ -235,8 +240,8 @@ function isPlannerExcludedRecipe(r) {
   const an = String(r.asset_name || r.name || '').toLowerCase();
   if (an.includes('unpack') || an.includes('package') || an.includes('reroll')) return true;
   for (const ref of [...(r.inputs || []), ...(r.outputs || [])]) {
-    if (ref.cargo_id != null) {
-      const c = cargoById.get(ref.cargo_id);
+    if (refKey(ref).startsWith('c:')) {
+      const c = cargoById.get(Number(refKey(ref).slice(2)));
       if (c && String(c.name || '').toLowerCase().includes('package')) return true;
     }
   }
@@ -1126,8 +1131,153 @@ function bindExcludedEditor() {
   });
 }
 
+// ---- 成本計算 ----
+// 邏輯在 cost-core.js；此處負責 UI 與狀態（localStorage）。
+const COST_LS_KEY = 'bitcraft-cost-v1';
+let costEngine = null;
+let costCraftables = []; // 可加入的製作物 key 清單
+let costState = { effortPrice: 0.05, consumablePrices: {}, rows: [] }; // rows: [{key, qty, fromKey}]
+const DEFAULT_CONSUMABLE_PRICE = 2; // Trade Good 消耗品預設單價（木工砂紙 2 元，其餘同類先比照，可改）
+
+function costEnt(key) { return resolveRef(keyToRef(key)); }
+function fmtNum(n) {
+  if (!isFinite(n)) return '—';
+  const r = Math.round(n * 1000) / 1000;
+  return r.toLocaleString('zh-Hant', { maximumFractionDigits: 3 });
+}
+function loadCostState() {
+  try {
+    const raw = localStorage.getItem(COST_LS_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && typeof s === 'object') {
+        costState.effortPrice = Number(s.effortPrice) >= 0 ? Number(s.effortPrice) : 0.05;
+        costState.consumablePrices = (s.consumablePrices && typeof s.consumablePrices === 'object') ? s.consumablePrices : {};
+        costState.rows = Array.isArray(s.rows) ? s.rows.filter((r) => r && typeof r.key === 'string') : [];
+      }
+    }
+  } catch (e) { /* 用預設 */ }
+}
+function saveCostState() {
+  try { localStorage.setItem(COST_LS_KEY, JSON.stringify(costState)); } catch (e) { /* 忽略 */ }
+}
+function consumablePrice(key) {
+  const v = costState.consumablePrices[key];
+  return v != null && Number(v) >= 0 ? Number(v) : DEFAULT_CONSUMABLE_PRICE;
+}
+function entHTML(key, extra) {
+  const e = costEnt(key);
+  if (!e) return esc(key);
+  const tier = e.tier != null && e.tier >= 0 ? ` <span class="sub-name">T${e.tier}</span>` : '';
+  return `<span class="cost-ent"><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"> ${esc(displayName(e))}${tier}${extra || ''}</span>`;
+}
+function renderCostConsumables() {
+  const box = $('#cost-consumables');
+  if (!box || !costEngine) return;
+  const goods = DB.items.filter((i) => i.tag === 'Trade Good');
+  box.innerHTML = '<span class="note">消耗品單價（元）：</span>' + goods.map((i) => {
+    const key = 'i:' + i.id;
+    return `<label class="cost-cons">${entHTML(key)} <input type="number" min="0" step="0.5" data-cons-price="${key}" value="${consumablePrice(key)}"></label>`;
+  }).join('');
+  box.querySelectorAll('[data-cons-price]').forEach((inp) => inp.addEventListener('input', () => {
+    costState.consumablePrices[inp.dataset.consPrice] = Number(inp.value) || 0;
+    saveCostState(); renderCostRows();
+  }));
+}
+function renderCostRows() {
+  const tbody = $('#cost-rows'), foot = $('#cost-foot'), empty = $('#cost-empty');
+  if (!tbody || !costEngine) return;
+  const prices = {};
+  for (const i of DB.items) if (i.tag === 'Trade Good') prices['i:' + i.id] = consumablePrice('i:' + i.id);
+  let sumEffort = 0, sumLabor = 0, sumCons = 0, sumTotal = 0;
+  tbody.innerHTML = costState.rows.map((row, idx) => {
+    const options = costEngine.chainOptions(row.key); // 近→遠
+    if (!options.includes(row.fromKey)) row.fromKey = options.length ? options[options.length - 1] : null;
+    const c = costEngine.costOf(row.key, row.qty, row.fromKey, prices, costState.effortPrice);
+    sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total;
+    const consTitle = c.consumableDetail.map((d) => {
+      const e = costEnt(d.key);
+      return `${e ? displayName(e) : d.key} × ${fmtNum(d.qty)} @ ${fmtNum(d.price)} = ${fmtNum(d.cost)}`;
+    }).join('\n');
+    const fromOptions = options.slice().reverse(); // 顯示由最上游到最近
+    const fromHTML = fromOptions.length ? `
+      <div class="cost-from">
+        <button type="button" class="cost-from-btn" data-from-btn="${idx}">${entHTML(row.fromKey)} <span class="cost-caret">▾</span></button>
+        <div class="cost-from-menu hidden" data-from-menu="${idx}">
+          ${fromOptions.map((k) => `<div data-from-opt="${idx}" data-from-key="${k}" class="${k === row.fromKey ? 'selected' : ''}">${entHTML(k)}</div>`).join('')}
+        </div>
+      </div>` : '<span class="note">（無上游）</span>';
+    return `<tr>
+      <td>${entHTML(row.key)}</td>
+      <td><input type="number" min="0" step="any" class="cost-qty" data-qty="${idx}" value="${row.qty}"></td>
+      <td>${fromHTML}</td>
+      <td class="num">${fmtNum(c.effort)}</td>
+      <td class="num">${fmtNum(c.laborCost)}</td>
+      <td class="num" title="${esc(consTitle)}">${fmtNum(c.consumableCost)}</td>
+      <td class="num cost-total">${fmtNum(c.total)}</td>
+      <td><button type="button" class="cost-del" data-del="${idx}" title="刪除">✕</button></td>
+    </tr>`;
+  }).join('');
+  foot.innerHTML = costState.rows.length ? `<tr><td colspan="3">合計</td><td class="num">${fmtNum(sumEffort)}</td><td class="num">${fmtNum(sumLabor)}</td><td class="num">${fmtNum(sumCons)}</td><td class="num cost-total">${fmtNum(sumTotal)}</td><td></td></tr>` : '';
+  if (empty) empty.style.display = costState.rows.length ? 'none' : '';
+  tbody.querySelectorAll('[data-qty]').forEach((inp) => inp.addEventListener('input', () => {
+    costState.rows[Number(inp.dataset.qty)].qty = Math.max(0, Number(inp.value) || 0);
+    saveCostState(); renderCostRows();
+  }));
+  tbody.querySelectorAll('[data-del]').forEach((btn) => btn.addEventListener('click', () => {
+    costState.rows.splice(Number(btn.dataset.del), 1);
+    saveCostState(); renderCostRows();
+  }));
+  tbody.querySelectorAll('[data-from-btn]').forEach((btn) => btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const menu = tbody.querySelector(`[data-from-menu="${btn.dataset.fromBtn}"]`);
+    const wasHidden = menu.classList.contains('hidden');
+    tbody.querySelectorAll('.cost-from-menu').forEach((m) => m.classList.add('hidden'));
+    if (wasHidden) menu.classList.remove('hidden');
+  }));
+  tbody.querySelectorAll('[data-from-opt]').forEach((opt) => opt.addEventListener('click', () => {
+    costState.rows[Number(opt.dataset.fromOpt)].fromKey = opt.dataset.fromKey;
+    saveCostState(); renderCostRows();
+  }));
+}
+function bindCost(outputMap) {
+  costEngine = CostCore.createCostEngine(DB, outputMap, { excludedKeys: [...excludedSet] });
+  costCraftables = costEngine.listCraftables();
+  loadCostState();
+  costState.rows = costState.rows.filter((r) => costCraftables.includes(r.key));
+  const priceInp = $('#cost-effort-price');
+  priceInp.value = costState.effortPrice;
+  priceInp.addEventListener('input', () => {
+    costState.effortPrice = Math.max(0, Number(priceInp.value) || 0);
+    saveCostState(); renderCostRows();
+  });
+  renderCostConsumables();
+  renderCostRows();
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.cost-from-menu').forEach((m) => m.classList.add('hidden'));
+  });
+  const q = $('#cost-q'), box = $('#cost-suggest');
+  q.addEventListener('input', () => {
+    const s = q.value.trim().toLowerCase();
+    if (!s) { box.innerHTML = ''; box.style.display = 'none'; return; }
+    const hits = costCraftables
+      .map((k) => costEnt(k))
+      .filter((e) => e && `${e.zh} ${e.name}`.toLowerCase().includes(s))
+      .slice(0, 10);
+    box.innerHTML = hits.map((e) => `<div data-cost-add="${e.key}">${entHTML(e.key)} <span class="sub-name">${esc(e.name)}</span></div>`).join('');
+    box.style.display = hits.length ? '' : 'none';
+    box.querySelectorAll('[data-cost-add]').forEach((d) => d.addEventListener('click', () => {
+      const key = d.dataset.costAdd;
+      const options = costEngine.chainOptions(key);
+      costState.rows.push({ key, qty: 1, fromKey: options.length ? options[options.length - 1] : null });
+      saveCostState(); renderCostRows();
+      q.value = ''; box.innerHTML = ''; box.style.display = 'none';
+    }));
+  });
+}
+
 // ---- 頁籤 ----
-const TAB_VIEWS = { search: ['tab-search', 'view-search'], planner: ['tab-planner', 'view-planner'], about: ['tab-about', 'view-about'] };
+const TAB_VIEWS = { search: ['tab-search', 'view-search'], planner: ['tab-planner', 'view-planner'], cost: ['tab-cost', 'view-cost'], about: ['tab-about', 'view-about'] };
 function activateTab(name) {
   const target = TAB_VIEWS[name] || TAB_VIEWS.search;
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
@@ -1240,7 +1390,10 @@ function bindCopyLink() {
   if (btn) btn.addEventListener('click', () => copyPlanLink(btn));
 }
 
-fetch('data/bitcraft-data.json').then((r) => r.json()).then((d) => {
+Promise.all([
+  fetch('data/bitcraft-data.json').then((r) => r.json()),
+  fetch('data/output-map.json').then((r) => r.json()).catch(() => ({})),
+]).then(([d, outputMap]) => {
   DB = d;
   indexData(d);
   loadExcludedSet();
@@ -1254,6 +1407,7 @@ fetch('data/bitcraft-data.json').then((r) => r.json()).then((d) => {
   bindInventory();
   bindBaseEditor();
   bindExcludedEditor();
+  bindCost(outputMap);
   bindTabs();
   bindRouting();
   applyRouteFromURL();
