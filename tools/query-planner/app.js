@@ -1270,7 +1270,17 @@ function renderCostRows() {
     const menu = tbody.querySelector(`[data-from-menu="${btn.dataset.fromBtn}"]`);
     const wasHidden = menu.classList.contains('hidden');
     tbody.querySelectorAll('.cost-from-menu').forEach((m) => m.classList.add('hidden'));
-    if (wasHidden) menu.classList.remove('hidden');
+    if (wasHidden) {
+      const r = btn.getBoundingClientRect();
+      menu.style.left = r.left + 'px';
+      menu.style.top = (r.bottom + 4) + 'px';
+      menu.classList.remove('hidden');
+      // 下方空間不足時改往上開
+      const mh = menu.offsetHeight;
+      if (r.bottom + 4 + mh > window.innerHeight && r.top - mh - 4 > 0) {
+        menu.style.top = (r.top - mh - 4) + 'px';
+      }
+    }
   }));
   tbody.querySelectorAll('[data-from-opt]').forEach((opt) => opt.addEventListener('click', () => {
     costState.rows[Number(opt.dataset.fromOpt)].fromKey = opt.dataset.fromKey;
@@ -1293,6 +1303,9 @@ function bindCost(outputMap) {
   document.addEventListener('click', () => {
     document.querySelectorAll('.cost-from-menu').forEach((m) => m.classList.add('hidden'));
   });
+  const closeFromMenus = () => document.querySelectorAll('.cost-from-menu').forEach((m) => m.classList.add('hidden'));
+  window.addEventListener('resize', closeFromMenus);
+  document.addEventListener('scroll', closeFromMenus, true);
   const q = $('#cost-q'), box = $('#cost-suggest');
   q.addEventListener('input', () => {
     const s = q.value.trim().toLowerCase();
