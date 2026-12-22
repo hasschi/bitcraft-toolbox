@@ -24,7 +24,9 @@
 
   function createCostEngine(DB, outputMap, opts) {
     opts = opts || {};
-    const excluded = new Set(opts.excludedKeys || ['i:1939049017', 'i:1903879412']);
+    // Hexite 木材殘片、遠古砂漿硬性排除：即使規劃器排除清單被清空，成本計算仍不採用含它們的配方
+    const ALWAYS_EXCLUDED = ['i:1939049017', 'i:1903879412'];
+    const excluded = new Set([...ALWAYS_EXCLUDED, ...(opts.excludedKeys || [])]);
     const itemsById = new Map(DB.items.map((i) => [i.id, i]));
     const cargoById = new Map(DB.cargo.map((c) => [c.id, c]));
     const buildingNames = new Set((DB.buildings || []).map((b) => b.name));
@@ -107,7 +109,7 @@
     // stopKey：視為已取得的材料（「從」選項），遇到即停、不計其上游。
     function compute(key, qty, stopKey, path) {
       const zero = { effort: 0, consumables: new Map() };
-      if (key === stopKey) return zero;
+      if (key === stopKey || excluded.has(key)) return zero;
       if (isConsumable(key)) {
         zero.consumables.set(key, qty);
         return zero;
@@ -138,7 +140,7 @@
         let best = null;
         for (const inp of entry.recipe.inputs) {
           const n = normalizeRef(inp);
-          if (isConsumable(n.key) || seen.has(n.key)) continue;
+          if (isConsumable(n.key) || excluded.has(n.key) || seen.has(n.key)) continue;
           const sub = compute(n.key, n.quantity / entry.outQty, null, new Set(seen));
           // 主幹判定：上游 effort + 該層配方 effort 占比；以單位成品的上游 effort 為準，
           // 同分時取數量大者（原料主幹通常數量最大）
@@ -160,7 +162,7 @@
     function listCraftables() {
       const out = [];
       for (const [key, list] of prodByOutput) {
-        if (!key.startsWith('i:')) continue;
+        if (!key.startsWith('i:') || excluded.has(key)) continue;
         const it = itemsById.get(Number(key.slice(2)));
         if (!it) continue;
         if (buildingNames.has(it.name)) continue;
