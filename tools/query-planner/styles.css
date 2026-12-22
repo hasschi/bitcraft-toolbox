@@ -255,6 +255,10 @@ footer {
 .cost-qty { width: 80px; }
 .cost-del { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); cursor: pointer; padding: 4px 9px; }
 .cost-del:hover { color: #e64545; border-color: #e64545; }
+.cost-branches { display: flex; flex-direction: column; gap: 6px; }
+.cost-branch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cost-branch-label { display: inline-flex; align-items: center; gap: 4px; }
+.cost-branch .cost-ent { white-space: normal; }
 .cost-from { position: relative; }
 .cost-from-btn {
   display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
@@ -265,7 +269,7 @@ footer {
 .cost-caret { color: var(--muted); font-size: 11px; }
 .cost-from-menu {
   /* fixed 定位避免被 .cost-table-wrap 的 overflow 裁切；top/left 由 JS 依按鈕位置設定 */
-  position: fixed; z-index: 60; min-width: 220px;
+  position: fixed; z-index: 60; min-width: min(220px, 90vw); max-width: 90vw;
   background: #120e0a; border: 1px solid var(--line); border-radius: 8px;
   max-height: 300px; overflow: auto; margin-top: 4px; padding: 4px;
 }
