@@ -1,8 +1,21 @@
 // BitCraft 查詢站 v2 — 快速查詢 + hover tooltip + 製作規劃器（展開到基礎道具為止）
 // 資料：bitcraft-site/data/bitcraft-data.json（由 BitCraftPublic 靜態資料解析）
-// 稀有度顏色為本站顯示慣例（1 普通 → 6 最高），非遊戲內原始色碼。
+// 名稱文字的稀有度顏色為本站顯示慣例（可讀性優先）；圖示底色/外框用遊戲 dark 主題配色（見 TIER_BG_COLOR）。
 const $ = (s) => document.querySelector(s);
 const RARITY_COLOR = { 0: '#9a9a9a', 1: '#d8d8d8', 2: '#7ec850', 3: '#5aa9e6', 4: '#b678e6', 5: '#f0a13c', 6: '#e64545' };
+// 圖示配色（遊戲 dark 主題，BitCraftPublic global-variables.uss --tier-*/--<rarity>--100；
+// 遊戲邏輯 AbstractFrame.cs：底色 tint-{tier}、外框 item-frame-{rarity}-dark sprite）
+const TIER_BG_COLOR = { 0: '#413a64', 1: '#636974', 2: '#875f45', 3: '#5c6f4d', 4: '#49619c', 5: '#814f87', 6: '#983a44', 7: '#947014', 8: '#538484', 9: '#464953', 10: '#97afbf' };
+const RARITY_FRAME_COLOR = { 0: '#636363', 1: '#857051', 2: '#846052', 3: '#606a85', 4: '#915e12', 5: '#13738b', 6: '#5c5ad3' };
+// 道具圖示：Tier 底色 + 稀有度外框（ent 需有 icon/tier/rarity；raw item 的 icon 會自動轉路徑）
+function iconHTML(ent, attrs = '') {
+  if (!ent) return '';
+  const src = ent.icon && ent.icon.startsWith('icons/') ? ent.icon : iconPath(ent.icon);
+  const tier = Math.min(10, Math.max(0, ent.tier ?? 0));
+  const bg = TIER_BG_COLOR[tier] ?? TIER_BG_COLOR[0];
+  const frame = RARITY_FRAME_COLOR[ent.rarity] ?? RARITY_FRAME_COLOR[0];
+  return `<span class="item-icon" style="background:${bg};border-color:${frame}"><img src="${esc(src)}" alt="" ${attrs} onerror="this.src='${ICON_UNKNOWN}'"></span>`;
+}
 const ICON_UNKNOWN = 'icons/Unknown.png';
 
 let DB = null;
@@ -103,7 +116,7 @@ function itemCardHTML(ent, { compact = false } = {}) {
   const color = RARITY_COLOR[ent.rarity] ?? '#d8d8d8';
   const rows = ent.kind === 'item' ? attrRows(ent.raw) : [];
   return `<div class="d-head">
-    <img src="${esc(ent.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'">
+    ${iconHTML(ent)}
     <div><h2 style="color:${color}">${esc(displayName(ent))}</h2>
     <div class="d-meta">${ent.tier != null && ent.tier >= 0 ? 'Tier ' + ent.tier + ' · ' : ''}${esc(ent.tag || '')}${ent.name && ent.zh !== ent.name ? ' · ' + esc(ent.name) : ''}</div></div>
   </div>
@@ -134,7 +147,7 @@ function runSearch() {
   $('#results').innerHTML = list.map((it) => {
     const color = RARITY_COLOR[it.rarity] ?? '#d8d8d8';
     return `<div class="cell" data-id="${it.id}" tabindex="0">
-      <img src="${esc(iconPath(it.icon))}" alt="" loading="lazy" onerror="this.src='${ICON_UNKNOWN}'">
+      ${iconHTML(it, 'loading="lazy"')}
       <div class="nm" style="color:${color}">${esc(zhName(it))}</div>
       <div class="tier">${it.tier >= 0 ? 'Tier ' + it.tier : ''}</div>
     </div>`;
@@ -158,7 +171,7 @@ function showDetail(itemId, opts = {}) {
   const inputsHTML = (r) => (r.inputs || []).map((inp) => {
     const e = resolveRef(inp);
     if (!e) return '';
-    return `<li><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><button type="button" data-goto="${e.kind}:${e.id}">${esc(displayName(e))}</button><span class="qty">× ${inp.quantity}</span></li>`;
+    return `<li>${iconHTML(e)}<button type="button" data-goto="${e.kind}:${e.id}">${esc(displayName(e))}</button><span class="qty">× ${inp.quantity}</span></li>`;
   }).join('');
   $('#detail').innerHTML = `<button id="detail-close" type="button" class="detail-close">← 返回列表</button>` + itemCardHTML(ent) + `
     <div class="d-sec"><h3>由哪個配方製作</h3>
@@ -402,7 +415,7 @@ function typeLabel(t) { return t === 'base' ? '基礎道具' : '直接採集'; }
 function treeNodeHTML(node) {
   const e = node.ent;
   const head = e
-    ? `<img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"> ${esc(displayName(e))} <span class="qty-inline">× ${node.qty}</span>${e.name && e.zh !== e.name ? ` <span class="sub-name">${esc(e.name)}</span>` : ''}`
+    ? `${iconHTML(e)} ${esc(displayName(e))} <span class="qty-inline">× ${node.qty}</span>${e.name && e.zh !== e.name ? ` <span class="sub-name">${esc(e.name)}</span>` : ''}`
     : `${esc(node.key)} × ${node.qty}`;
   if (node.leaf) {
     return `<li><span class="tree-leaf">${head} <span class="${node.leafType === 'base' ? 'tag-base' : 'tag-raw'}">${typeLabel(node.leafType)}</span>${node.cycle ? ' <span class="sub-name">（循環參照，停止展開）</span>' : ''}</span></li>`;
@@ -970,7 +983,7 @@ function runPlanner() {
     <div class="d-sec"><h3>最終清單 — 基礎道具與直接採集物（${rows.length} 種）</h3>
       <table class="plan-table"><thead><tr><th></th>${sortTh('name', '名稱')}${sortTh('tier', 'Tier')}${sortTh('type', '類型')}${sortTh('qty', '總數量', 'qty-cell')}</tr></thead>
       <tbody>${viewRows.map(({ ent: e, qty: q, type }) => `<tr>
-        <td><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"></td>
+        <td>${iconHTML(e)}</td>
         <td>${esc(displayName(e))}${e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
         <td>${e.tier != null && e.tier >= 0 ? e.tier : '—'}</td>
         <td><span class="${type === 'base' ? 'tag-base' : 'tag-raw'}">${typeLabel(type)}</span></td>
@@ -984,7 +997,7 @@ function runPlanner() {
       <table class="plan-table todo-table owned-table"><thead><tr><th class="todo-check-cell">完成</th><th></th><th>名稱</th><th class="qty-cell">需求</th><th class="qty-cell">抵扣</th><th>狀態</th></tr></thead>
       <tbody>${currentAllocations.map((a) => { const e = a.ent; const full = a.alloc >= a.need; const srcText = (a.sources || []).map((s) => `${SOURCE_LABEL[s.source] || s.source}『${esc(s.label)}』×${s.qty}`).join('、'); return `<tr>
         <td class="todo-check-cell"><input type="checkbox" checked disabled aria-label="${esc(e ? displayName(e) : a.key)} 已抵扣"></td>
-        <td>${e ? `<img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'">` : ''}</td>
+        <td>${e ? iconHTML(e) : ''}</td>
         <td>${e ? esc(displayName(e)) : esc(a.key)}${e && e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}${srcText ? `<div class="sub-name alloc-src">來自：${srcText}</div>` : ''}</td>
         <td class="qty-cell">× ${a.need}</td>
         <td class="qty-cell">× ${a.alloc}</td>
@@ -1001,7 +1014,7 @@ function runPlanner() {
       <table class="plan-table todo-table" id="todo-table"><thead><tr>${sortTh('done', '完成', 'todo-check-cell')}<th></th>${sortTh('name', '名稱')}${sortTh('tier', 'Tier')}${sortTh('type', '類型')}${sortTh('qty', cmp ? '總需求' : '總數量', 'qty-cell')}${cmp ? sortTh('covered', '持有／抵扣', 'qty-cell') + sortTh('lack', '還缺', 'qty-cell') : ''}</tr></thead>
       <tbody>${(cmp ? viewCmpRows : viewRows).map((r) => { const e = r.ent, q = r.qty, type = r.type; return `<tr${todoChecked.has(e.key) ? ' class="done"' : ''}>
         <td class="todo-check-cell"><input type="checkbox" data-todo-key="${esc(e.key)}"${todoChecked.has(e.key) ? ' checked' : ''} aria-label="標記 ${esc(displayName(e))} 已蒐集"></td>
-        <td><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"></td>
+        <td>${iconHTML(e)}</td>
         <td class="todo-name">${esc(displayName(e))}${e.name && e.zh !== e.name ? `<div class="sub-name">${esc(e.name)}</div>` : ''}</td>
         <td>${e.tier != null && e.tier >= 0 ? e.tier : '—'}</td>
         <td><span class="${type === 'base' ? 'tag-base' : 'tag-raw'}">${typeLabel(type)}</span></td>
@@ -1026,7 +1039,7 @@ function bindPlanner() {
     const box = $('#p-suggest');
     if (q.length < 2) { box.innerHTML = ''; return; }
     const hits = DB.items.filter((it) => `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}">${iconHTML(it)}<span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
     box.querySelectorAll('div').forEach((d) => d.addEventListener('click', () => {
       const it = itemsById.get(Number(d.dataset.id));
       plannerTarget = { key: 'i:' + it.id, id: it.id };
@@ -1049,7 +1062,7 @@ function renderBaseList() {
   const filtered = q ? entries.filter((e) => `${e.zh} ${e.name}`.toLowerCase().includes(q)) : entries;
   const shown = filtered.slice(0, 200);
   $('#base-list').innerHTML =
-    shown.map((e) => `<div class="base-row"><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-remove="${esc(e.key)}">移除</button></div>`).join('') +
+    shown.map((e) => `<div class="base-row">${iconHTML(e)}<span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-remove="${esc(e.key)}">移除</button></div>`).join('') +
     (filtered.length > shown.length ? `<p class="note">共 ${filtered.length} 項符合，只顯示前 ${shown.length} 項，用篩選縮小範圍。</p>` : '') +
     (!filtered.length ? '<p class="note">清單是空的，或沒有符合篩選的項目。</p>' : '');
 }
@@ -1069,7 +1082,7 @@ function bindBaseEditor() {
     const box = $('#base-add-suggest');
     if (q.length < 2) { box.innerHTML = ''; return; }
     const hits = DB.items.filter((it) => !baseSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}">${iconHTML(it)}<span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
     box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
       baseSet.add('i:' + Number(dv.dataset.id));
       saveBaseSet();
@@ -1098,7 +1111,7 @@ function renderExcludedList() {
   const filtered = q ? entries.filter((e) => `${e.zh} ${e.name}`.toLowerCase().includes(q)) : entries;
   const shown = filtered.slice(0, 200);
   $('#excl-list').innerHTML =
-    shown.map((e) => `<div class="base-row"><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-excl-remove="${esc(e.key)}">移除</button></div>`).join('') +
+    shown.map((e) => `<div class="base-row">${iconHTML(e)}<span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-excl-remove="${esc(e.key)}">移除</button></div>`).join('') +
     (filtered.length > shown.length ? `<p class="note">共 ${filtered.length} 項符合，只顯示前 ${shown.length} 項，用篩選縮小範圍。</p>` : '') +
     (!filtered.length ? '<p class="note">清單是空的，或沒有符合篩選的項目。</p>' : '');
 }
@@ -1117,7 +1130,7 @@ function bindExcludedEditor() {
     const box = $('#excl-add-suggest');
     if (q.length < 2) { box.innerHTML = ''; return; }
     const hits = DB.items.filter((it) => !excludedSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}"><img src="${esc(iconPath(it.icon))}" alt="" onerror="this.src='${ICON_UNKNOWN}'"><span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
+    box.innerHTML = hits.map((it) => `<div data-id="${it.id}">${iconHTML(it)}<span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
     box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
       excludedSet.add('i:' + Number(dv.dataset.id));
       $('#excl-add-q').value = '';
@@ -1174,7 +1187,7 @@ function entHTML(key, extra) {
   const e = costEnt(key);
   if (!e) return esc(key);
   const tier = e.tier != null && e.tier >= 0 ? ` <span class="sub-name">T${e.tier}</span>` : '';
-  return `<span class="cost-ent"><img src="${esc(e.icon)}" alt="" onerror="this.src='${ICON_UNKNOWN}'"> ${esc(displayName(e))}${tier}${extra || ''}</span>`;
+  return `<span class="cost-ent">${iconHTML(e)} ${esc(displayName(e))}${tier}${extra || ''}</span>`;
 }
 function renderCostConsumables() {
   const box = $('#cost-consumables');
