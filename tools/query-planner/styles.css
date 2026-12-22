@@ -238,3 +238,36 @@ footer {
   .layout { grid-template-columns: 1fr; }
   .detail { position: static; max-height: none; }
 }
+
+/* 成本計算 */
+.cost-consumables { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 14px 0 4px; }
+.cost-cons { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.cost-cons input { width: 64px; }
+.cost-ent { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.cost-ent img { width: 28px; height: 28px; object-fit: contain; }
+.cost-table-wrap { overflow-x: auto; margin-top: 12px; }
+.cost-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.cost-table th, .cost-table td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: middle; }
+.cost-table th { color: #f2d98c; white-space: nowrap; }
+.cost-table td.num, .cost-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.cost-table tfoot td { font-weight: 700; border-top: 2px solid var(--line); }
+.cost-total { color: #f2d98c; font-weight: 700; }
+.cost-qty { width: 80px; }
+.cost-del { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); cursor: pointer; padding: 4px 9px; }
+.cost-del:hover { color: #e64545; border-color: #e64545; }
+.cost-from { position: relative; }
+.cost-from-btn {
+  display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 5px 10px; font-size: 14px;
+}
+.cost-from-btn:hover { border-color: var(--gold); }
+.cost-caret { color: var(--muted); font-size: 11px; }
+.cost-from-menu {
+  position: absolute; top: 100%; left: 0; z-index: 30; min-width: 220px;
+  background: #120e0a; border: 1px solid var(--line); border-radius: 8px;
+  max-height: 300px; overflow: auto; margin-top: 4px; padding: 4px;
+}
+.cost-from-menu div { padding: 7px 9px; cursor: pointer; border-radius: 6px; }
+.cost-from-menu div:hover { background: var(--panel-2); }
+.cost-from-menu div.selected { background: var(--panel-2); outline: 1px solid var(--gold); }
