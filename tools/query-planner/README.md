@@ -88,7 +88,7 @@ python3 -m http.server 8931
 
 - **總成本 ＝ 總 effort × effort 單價 ＋ 消耗品成本**。effort 為配方 `actions_required`；effort 單價預設 0.05 元（bounty），可編輯。
 - **數量分數換算**：依配方比例以分數推算（例如 1 個 T5 木板需 1.5 個樹幹），不進位到整數製作次數。
-- **配方選擇**：沿用規劃器的生產配方集合與排序（排除 Unpack／Package／Reroll、Package Cargo、inputs 含排除材料的配方）。可加入成本表的製作物限 effort ≥ 2、非建築物（產出名稱在 buildings 清單者排除）、非 Output 包裝道具。
+- **配方選擇**：沿用規劃器的生產配方集合與排序（排除 Unpack／Package／Reroll、Package Cargo、inputs 含排除材料的配方）。Hexite 木材殘片與遠古砂漿在成本計算硬性排除（即使規劃器排除清單被清空也不採用含它們的配方，可加入清單／「從」選項／上游展開皆不出現）。可加入成本表的製作物限 effort ≥ 2、非建築物（產出名稱在 buildings 清單者排除）、非 Output 包裝道具。
 - **Output 機率表**：名稱以 ` Output` 結尾的道具是「多重可能結果」的包裝產出，其機率表定義在靜態資產 `ItemList_*`（possibilities：機率＋itemStacks）。本站以 `data/output-map.json`（由 ItemList 解析的期望數量表，365 項）換算：取期望數量最大的主產物計入鏈（例如樹幹×1 → 原木期望 6 個），副產物（例如 0.06 期望的附帶道具）不計入成本、也不抵扣。
 - **消耗品**：遊戲共 5 大消耗品，固定售價直接依配方數量計算（同類同 Tier 數量相同，不提供改價）：木工砂紙 2 元、冶金助熔劑 10 元、皮革加工鹽 10 元、染布匠媒染劑 10 元、製磚黏結灰 10 元。其他原始物（Cargo、採集物）視為已取得，不計 effort 與價格。
 - **「從」欄位**：下拉列出配方樹主幹的上游材料（每層取上游總 effort 貢獻最大的非消耗品輸入，消耗品不列入），預設最上游。選定某材料＝該材料視為已取得，其上游 effort 與消耗品不計（所有分支出現該材料皆同）；多輸入配方的其他分支照常全額計算。
@@ -98,7 +98,7 @@ python3 -m http.server 8931
 ## 資料
 
 - `data/bitcraft-data.json`（約 15MB）：道具 8,658、配方 7,924（其中 3 個無 output，建站時已排除）、裝備 2,244、Cargo 689、工具 595、武器 331、食物 414、服裝 348、技能 20、建築 1,151；繁中名稱覆蓋率 91.2%、說明 100%。來源：`clockworklabs/BitCraftPublic`，由 `tools/parse_static_data.py` 解析。
-- 稀有度顏色為本站顯示慣例（1 普通 → 6 最高），非遊戲內原始色碼。
+- 名稱文字的稀有度顏色為本站顯示慣例（可讀性優先）；圖示配色用遊戲 dark 主題定義（`BitCraftPublic` 的 `global-variables.uss`，邏輯見 `AbstractFrame.cs`：底色 `tint-{tier}`、外框 `item-frame-{rarity}-dark`）：底色依 Tier（untiered #413a64、T1 #636974、T2 #875f45、T3 #5c6f4d、T4 #49619c、T5 #814f87、T6 #983a44、T7 #947014、T8 #538484、T9 #464953、T10 #97afbf），外框依稀有度（basic #636363、普通 #857051、優良 #846052、稀有 #606a85、史詩 #915e12、傳說 #13738b、神話 #5c5ad3）。套用於快速查詢、製作規劃、成本計算全部道具圖示。
 
 ## 已驗證（2026-12-08，v2）
 
