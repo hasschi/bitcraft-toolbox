@@ -1149,7 +1149,7 @@ function bindExcludedEditor() {
 const COST_LS_KEY = 'bitcraft-cost-v1';
 let costEngine = null;
 let costCraftables = []; // 可加入的製作物 key 清單
-let costState = { effortPrice: 0.05, rows: [] }; // rows: [{key, qty, fromKey}]
+let costState = { effortPrice: 0.05, rows: [] }; // rows: [{key, qty, branchStops:{分支key:停止key}}]（舊 fromKey 載入時遷移）
 // 5 大消耗品固定售價（元）：木工砂紙 2，其餘 10；數量依配方（同類同 Tier 相同），不提供改價
 const CONSUMABLE_PRICES = {
   'i:1763886534': 2,  // 木工砂紙 Woodworking Sandpaper
@@ -1206,7 +1206,7 @@ function updateCostNumbers() {
   for (const i of DB.items) if (i.tag === 'Trade Good') prices['i:' + i.id] = consumablePrice('i:' + i.id);
   let sumEffort = 0, sumLabor = 0, sumCons = 0, sumTotal = 0;
   costState.rows.forEach((row, idx) => {
-    const c = costEngine.costOf(row.key, row.qty, row.fromKey, prices, costState.effortPrice);
+    const c = costEngine.costOf(row.key, row.qty, costEngine.stopKeysOf(row), prices, costState.effortPrice);
     sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total;
     const set = (sel, val) => { const el = tbody.querySelector(sel); if (el) el.textContent = fmtNum(val); };
     set(`[data-cell-effort="${idx}"]`, c.effort);
@@ -1228,22 +1228,28 @@ function renderCostRows() {
   for (const i of DB.items) if (i.tag === 'Trade Good') prices['i:' + i.id] = consumablePrice('i:' + i.id);
   let sumEffort = 0, sumLabor = 0, sumCons = 0, sumTotal = 0;
   tbody.innerHTML = costState.rows.map((row, idx) => {
-    const options = costEngine.chainOptions(row.key); // 近→遠
-    if (!options.includes(row.fromKey)) row.fromKey = options.length ? options[options.length - 1] : null;
-    const c = costEngine.costOf(row.key, row.qty, row.fromKey, prices, costState.effortPrice);
+    costEngine.normalizeRow(row); // 補齊/遷移分支選擇（舊 fromKey → 所屬分支）
+    const branches = costEngine.branchesOf(row.key);
+    const c = costEngine.costOf(row.key, row.qty, costEngine.stopKeysOf(row), prices, costState.effortPrice);
     sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total;
     const consTitle = c.consumableDetail.map((d) => {
       const e = costEnt(d.key);
       return `${e ? displayName(e) : d.key} × ${fmtNum(d.qty)} @ ${fmtNum(d.price)} = ${fmtNum(d.cost)}`;
     }).join('\n');
-    const fromOptions = options.slice().reverse(); // 顯示由最上游到最近
-    const fromHTML = fromOptions.length ? `
-      <div class="cost-from">
-        <button type="button" class="cost-from-btn" data-from-btn="${idx}">${entHTML(row.fromKey)} <span class="cost-caret">▾</span></button>
-        <div class="cost-from-menu hidden" data-from-menu="${idx}">
-          ${fromOptions.map((k) => `<div data-from-opt="${idx}" data-from-key="${k}" class="${k === row.fromKey ? 'selected' : ''}">${entHTML(k)}</div>`).join('')}
+    // 每分支一列（flex column）：分支材料＋下拉（選項由最上游到分支材料本身，預設最上游＝全算）
+    const fromHTML = branches.length ? `<div class="cost-branches">${branches.map((b, bi) => {
+      const sel = row.branchStops[b.key];
+      const opts = b.options.slice().reverse();
+      return `<div class="cost-branch">
+        <span class="cost-branch-label">${entHTML(b.key)} <span class="sub-name">× ${fmtNum(b.quantity)}</span></span>
+        <div class="cost-from">
+          <button type="button" class="cost-from-btn" data-from-btn="${idx}:${bi}">${entHTML(sel)} <span class="cost-caret">▾</span></button>
+          <div class="cost-from-menu hidden" data-from-menu="${idx}:${bi}">
+            ${opts.map((k) => `<div data-from-opt="${idx}:${bi}" data-from-key="${k}" class="${k === sel ? 'selected' : ''}">${entHTML(k)}</div>`).join('')}
+          </div>
         </div>
-      </div>` : '<span class="note">（無上游）</span>';
+      </div>`;
+    }).join('')}</div>` : '<span class="note">（無上游）</span>';
     return `<tr>
       <td>${entHTML(row.key)}</td>
       <td><input type="number" min="0" step="any" class="cost-qty" data-qty="${idx}" value="${row.qty}"></td>
@@ -1283,8 +1289,21 @@ function renderCostRows() {
     }
   }));
   tbody.querySelectorAll('[data-from-opt]').forEach((opt) => opt.addEventListener('click', () => {
-    costState.rows[Number(opt.dataset.fromOpt)].fromKey = opt.dataset.fromKey;
-    saveCostState(); renderCostRows();
+    const [idx, bi] = opt.dataset.fromOpt.split(':').map(Number);
+    const row = costState.rows[idx];
+    const branch = costEngine.branchesOf(row.key)[bi];
+    if (!branch) return;
+    row.branchStops[branch.key] = opt.dataset.fromKey;
+    saveCostState();
+    // 就地更新按鈕標籤與選取狀態，數字走 updateCostNumbers（不重建 DOM）
+    const menu = tbody.querySelector(`[data-from-menu="${idx}:${bi}"]`);
+    const btn = tbody.querySelector(`[data-from-btn="${idx}:${bi}"]`);
+    if (btn) btn.innerHTML = `${entHTML(opt.dataset.fromKey)} <span class="cost-caret">▾</span>`;
+    if (menu) {
+      menu.querySelectorAll('[data-from-opt]').forEach((o) => o.classList.toggle('selected', o === opt));
+      menu.classList.add('hidden');
+    }
+    updateCostNumbers();
   }));
 }
 function bindCost(outputMap) {
@@ -1292,6 +1311,8 @@ function bindCost(outputMap) {
   costCraftables = costEngine.listCraftables();
   loadCostState();
   costState.rows = costState.rows.filter((r) => costCraftables.includes(r.key));
+  costState.rows.forEach((r) => costEngine.normalizeRow(r)); // 舊 fromKey 遷移為分支選擇
+  saveCostState();
   const priceInp = $('#cost-effort-price');
   priceInp.value = costState.effortPrice;
   priceInp.addEventListener('input', () => {
@@ -1316,8 +1337,8 @@ function bindCost(outputMap) {
     box.style.display = suggestHits.length ? '' : 'none';
     box.querySelectorAll('[data-cost-add]').forEach((d) => d.addEventListener('click', () => {
       const key = d.dataset.costAdd;
-      const options = costEngine.chainOptions(key);
-      costState.rows.push({ key, qty: 1, fromKey: options.length ? options[options.length - 1] : null });
+      const row = costEngine.normalizeRow({ key, qty: 1, branchStops: {} }); // 預設各分支全算
+      costState.rows.push(row);
       saveCostState(); renderCostRows();
       q.value = ''; suggestHits = []; box.innerHTML = ''; box.style.display = 'none';
     }));
