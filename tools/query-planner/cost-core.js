@@ -9,9 +9,10 @@
 // - effort = 配方 actions_required；數量用分數比例換算（不進位到整數製作次數）。
 // - 無生產配方且 tag 為 Trade Good 的輸入（木工砂紙等 Rumbagh 販售消耗品）以單價計入額外成本；
 //   其他原始物（Cargo、採集物）視為已取得，不計 effort 與價格。
-// - 「從」選項：沿配方樹主幹（每層取上游總 effort 貢獻最大的非消耗品輸入）列出上游節點；
-//   選定某節點＝該材料視為已取得，其上游 effort 與消耗品不計（所有分支中出現該材料皆同），
-//   其餘分支照常全額計算。消耗品不列入「從」選項。
+// - 「從」欄位：頂層配方每個非消耗品輸入是一個分支，每分支一個下拉；
+//   下拉選項為該分支材料本身起、沿主幹（每層取上游總 effort 貢獻最大的非消耗品輸入）
+//   往上到最上游的節點。選定某節點＝該材料視為已取得，其上游 effort 與消耗品不計
+//   （所有分支中出現該材料皆同）；預設選最上游＝全算。消耗品分支不列下拉、照常計價。
 (function (global) {
   'use strict';
 
@@ -106,10 +107,10 @@
     }
 
     // 遞迴計算：回傳 {effort, consumables: Map(key->qty)}
-    // stopKey：視為已取得的材料（「從」選項），遇到即停、不計其上游。
-    function compute(key, qty, stopKey, path) {
+    // stopKeys：視為已取得的材料集合（各分支「從」選項），遇到即停、不計其上游。
+    function compute(key, qty, stopKeys, path) {
       const zero = { effort: 0, consumables: new Map() };
-      if (key === stopKey || excluded.has(key)) return zero;
+      if (stopKeys.has(key) || excluded.has(key)) return zero;
       if (isConsumable(key)) {
         zero.consumables.set(key, qty);
         return zero;
@@ -123,18 +124,20 @@
       const nextPath = new Set(path); nextPath.add(key);
       for (const inp of entry.recipe.inputs) {
         const n = normalizeRef(inp);
-        const sub = compute(n.key, n.quantity * runs, stopKey, nextPath);
+        const sub = compute(n.key, n.quantity * runs, stopKeys, nextPath);
         out.effort += sub.effort;
         for (const [k, v] of sub.consumables) out.consumables.set(k, (out.consumables.get(k) || 0) + v);
       }
       return out;
     }
 
-    // 「從」選項：主幹節點（由近到遠），每層取上游 effort 貢獻最大的非消耗品輸入
-    function chainOptions(key) {
+    // 主幹鏈：由 startKey 往上，每層取上游 effort 貢獻最大的非消耗品輸入。
+    // 回傳 [最近上游, ..., 最上游]（不含 startKey 本身）。
+    function trunkChain(startKey, seenInit) {
       const options = [];
-      let cur = key;
-      const seen = new Set([key]);
+      let cur = startKey;
+      const seen = new Set(seenInit || [startKey]);
+      seen.add(startKey);
       for (let depth = 0; depth < 50; depth++) {
         const entry = chosenEntry(cur, seen);
         if (!entry || !(entry.recipe.inputs || []).length) break;
@@ -142,9 +145,8 @@
         for (const inp of entry.recipe.inputs) {
           const n = normalizeRef(inp);
           if (isConsumable(n.key) || excluded.has(n.key) || seen.has(n.key)) continue;
-          const sub = compute(n.key, n.quantity / entry.outQty, null, new Set(seen));
-          // 主幹判定：上游 effort + 該層配方 effort 占比；以單位成品的上游 effort 為準，
-          // 同分時取數量大者（原料主幹通常數量最大）
+          const sub = compute(n.key, n.quantity / entry.outQty, new Set(), new Set(seen));
+          // 主幹判定：以單位成品的上游 effort 為準，同分時取數量大者（原料主幹通常數量最大）
           const score = sub.effort;
           if (!best || score > best.score || (score === best.score && n.quantity > best.qty)) {
             best = { key: n.key, qty: n.quantity, score };
@@ -156,7 +158,61 @@
         if (isRawKey(best.key)) break;
         cur = best.key;
       }
-      return options; // [最近上游, ..., 最上游]
+      return options;
+    }
+
+    // 舊版單一下拉的主幹選項（保留相容）：[最近上游, ..., 最上游]
+    function chainOptions(key) {
+      return trunkChain(key);
+    }
+
+    // 分支清單：頂層配方每個非消耗品輸入一分支（同材料合併數量）。
+    // 回傳 [{key, quantity（每單位成品用量）, options: [分支材料本身, ..., 最上游]}]
+    function branchesOf(key) {
+      const entry = chosenEntry(key, new Set([key]));
+      if (!entry || !(entry.recipe.inputs || []).length) return [];
+      const branches = [];
+      const byKey = new Map();
+      for (const inp of entry.recipe.inputs) {
+        const n = normalizeRef(inp);
+        if (isConsumable(n.key) || excluded.has(n.key)) continue;
+        if (byKey.has(n.key)) {
+          byKey.get(n.key).quantity += n.quantity / entry.outQty;
+          continue;
+        }
+        const branch = {
+          key: n.key,
+          quantity: n.quantity / entry.outQty,
+          options: [n.key, ...trunkChain(n.key, new Set([key]))],
+        };
+        byKey.set(n.key, branch);
+        branches.push(branch);
+      }
+      return branches;
+    }
+
+    // 列狀態正規化＋舊資料遷移：
+    // - 新格式 row.branchStops = {分支材料key: 選定停止材料key}
+    // - 舊格式 row.fromKey（單一主幹選擇）：找到所屬分支套用，其餘分支全算（選最上游）
+    // 無效/過期選擇一律重置為該分支最上游（全算）。回傳同一 row 物件。
+    function normalizeRow(row) {
+      const branches = branchesOf(row.key);
+      const stops = (row.branchStops && typeof row.branchStops === 'object') ? row.branchStops : {};
+      const next = {};
+      for (const b of branches) {
+        let sel = stops[b.key];
+        if (!b.options.includes(sel) && row.fromKey && b.options.includes(row.fromKey)) sel = row.fromKey;
+        if (!b.options.includes(sel)) sel = b.options[b.options.length - 1];
+        next[b.key] = sel;
+      }
+      row.branchStops = next;
+      delete row.fromKey;
+      return row;
+    }
+
+    // 列的停止材料集合（各分支選擇的聯集）
+    function stopKeysOf(row) {
+      return new Set(Object.values(row.branchStops || {}));
     }
 
     // 可列入成本表的製作物：有生產配方、effort>=2、非建築物、非 Output 包裝道具
@@ -174,8 +230,11 @@
       return out;
     }
 
-    function costOf(key, qty, fromKey, consumablePrices, effortPrice) {
-      const r = compute(key, qty, fromKey || null, new Set());
+    // stopKeys 可傳 Set / 陣列 / 單一 key 字串（舊版相容）/ null
+    function costOf(key, qty, stopKeys, consumablePrices, effortPrice) {
+      const stops = stopKeys instanceof Set ? stopKeys
+        : new Set(Array.isArray(stopKeys) ? stopKeys : (stopKeys ? [stopKeys] : []));
+      const r = compute(key, qty, stops, new Set());
       let consumableCost = 0;
       const consumableDetail = [];
       for (const [k, q] of r.consumables) {
@@ -193,7 +252,7 @@
       };
     }
 
-    return { refKey, normalizeRef, isOutputItem, isConsumable, isRawKey, chosenEntry, chainOptions, listCraftables, costOf, prodByOutput };
+    return { refKey, normalizeRef, isOutputItem, isConsumable, isRawKey, chosenEntry, chainOptions, branchesOf, normalizeRow, stopKeysOf, listCraftables, costOf, prodByOutput };
   }
 
   const api = { refKey, createCostEngine };
