@@ -1136,8 +1136,15 @@ function bindExcludedEditor() {
 const COST_LS_KEY = 'bitcraft-cost-v1';
 let costEngine = null;
 let costCraftables = []; // 可加入的製作物 key 清單
-let costState = { effortPrice: 0.05, consumablePrices: {}, rows: [] }; // rows: [{key, qty, fromKey}]
-const DEFAULT_CONSUMABLE_PRICE = 2; // Trade Good 消耗品預設單價（木工砂紙 2 元，其餘同類先比照，可改）
+let costState = { effortPrice: 0.05, rows: [] }; // rows: [{key, qty, fromKey}]
+// 5 大消耗品固定售價（元）：木工砂紙 2，其餘 10；數量依配方（同類同 Tier 相同），不提供改價
+const CONSUMABLE_PRICES = {
+  'i:1763886534': 2,  // 木工砂紙 Woodworking Sandpaper
+  'i:805422378': 10,  // 冶金助熔劑 Metalworking Flux
+  'i:1223093023': 10, // 皮革加工鹽 Hideworking Salt
+  'i:1463057734': 10, // 染布匠媒染劑 Clothmaker's Mordant
+  'i:1857742253': 10, // 製磚黏結灰 Brickworking Binding Ash
+};
 
 function costEnt(key) { return resolveRef(keyToRef(key)); }
 function fmtNum(n) {
@@ -1152,7 +1159,6 @@ function loadCostState() {
       const s = JSON.parse(raw);
       if (s && typeof s === 'object') {
         costState.effortPrice = Number(s.effortPrice) >= 0 ? Number(s.effortPrice) : 0.05;
-        costState.consumablePrices = (s.consumablePrices && typeof s.consumablePrices === 'object') ? s.consumablePrices : {};
         costState.rows = Array.isArray(s.rows) ? s.rows.filter((r) => r && typeof r.key === 'string') : [];
       }
     }
@@ -1162,8 +1168,7 @@ function saveCostState() {
   try { localStorage.setItem(COST_LS_KEY, JSON.stringify(costState)); } catch (e) { /* 忽略 */ }
 }
 function consumablePrice(key) {
-  const v = costState.consumablePrices[key];
-  return v != null && Number(v) >= 0 ? Number(v) : DEFAULT_CONSUMABLE_PRICE;
+  return CONSUMABLE_PRICES[key] != null ? CONSUMABLE_PRICES[key] : 0;
 }
 function entHTML(key, extra) {
   const e = costEnt(key);
@@ -1174,15 +1179,11 @@ function entHTML(key, extra) {
 function renderCostConsumables() {
   const box = $('#cost-consumables');
   if (!box || !costEngine) return;
-  const goods = DB.items.filter((i) => i.tag === 'Trade Good');
-  box.innerHTML = '<span class="note">消耗品單價（元）：</span>' + goods.map((i) => {
+  const goods = DB.items.filter((i) => CONSUMABLE_PRICES['i:' + i.id] != null);
+  box.innerHTML = '<span class="note">消耗品固定售價（元）：</span>' + goods.map((i) => {
     const key = 'i:' + i.id;
-    return `<label class="cost-cons">${entHTML(key)} <input type="number" min="0" step="0.5" data-cons-price="${key}" value="${consumablePrice(key)}"></label>`;
+    return `<span class="cost-cons">${entHTML(key)} ${consumablePrice(key)}</span>`;
   }).join('');
-  box.querySelectorAll('[data-cons-price]').forEach((inp) => inp.addEventListener('input', () => {
-    costState.consumablePrices[inp.dataset.consPrice] = Number(inp.value) || 0;
-    saveCostState(); renderCostRows();
-  }));
 }
 function renderCostRows() {
   const tbody = $('#cost-rows'), foot = $('#cost-foot'), empty = $('#cost-empty');
