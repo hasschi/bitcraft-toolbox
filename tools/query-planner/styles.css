@@ -264,7 +264,8 @@ footer {
 .cost-from-btn:hover { border-color: var(--gold); }
 .cost-caret { color: var(--muted); font-size: 11px; }
 .cost-from-menu {
-  position: absolute; top: 100%; left: 0; z-index: 30; min-width: 220px;
+  /* fixed 定位避免被 .cost-table-wrap 的 overflow 裁切；top/left 由 JS 依按鈕位置設定 */
+  position: fixed; z-index: 60; min-width: 220px;
   background: #120e0a; border: 1px solid var(--line); border-radius: 8px;
   max-height: 300px; overflow: auto; margin-top: 4px; padding: 4px;
 }
