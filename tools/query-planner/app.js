@@ -1198,6 +1198,29 @@ function renderCostConsumables() {
     return `<span class="cost-cons">${entHTML(key)} ${consumablePrice(key)}</span>`;
   }).join('');
 }
+// 只更新數字欄位與合計，不重建 DOM（避免數量輸入框被銷毀而 unfocus）
+function updateCostNumbers() {
+  const tbody = $('#cost-rows'), foot = $('#cost-foot');
+  if (!tbody || !costEngine) return;
+  const prices = {};
+  for (const i of DB.items) if (i.tag === 'Trade Good') prices['i:' + i.id] = consumablePrice('i:' + i.id);
+  let sumEffort = 0, sumLabor = 0, sumCons = 0, sumTotal = 0;
+  costState.rows.forEach((row, idx) => {
+    const c = costEngine.costOf(row.key, row.qty, row.fromKey, prices, costState.effortPrice);
+    sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total;
+    const set = (sel, val) => { const el = tbody.querySelector(sel); if (el) el.textContent = fmtNum(val); };
+    set(`[data-cell-effort="${idx}"]`, c.effort);
+    set(`[data-cell-labor="${idx}"]`, c.laborCost);
+    set(`[data-cell-cons="${idx}"]`, c.consumableCost);
+    set(`[data-cell-total="${idx}"]`, c.total);
+    const consEl = tbody.querySelector(`[data-cell-cons="${idx}"]`);
+    if (consEl) consEl.title = c.consumableDetail.map((d) => {
+      const e = costEnt(d.key);
+      return `${e ? displayName(e) : d.key} × ${fmtNum(d.qty)} @ ${fmtNum(d.price)} = ${fmtNum(d.cost)}`;
+    }).join('\n');
+  });
+  foot.innerHTML = costState.rows.length ? `<tr><td colspan="3">合計</td><td class="num">${fmtNum(sumEffort)}</td><td class="num">${fmtNum(sumLabor)}</td><td class="num">${fmtNum(sumCons)}</td><td class="num cost-total">${fmtNum(sumTotal)}</td><td></td></tr>` : '';
+}
 function renderCostRows() {
   const tbody = $('#cost-rows'), foot = $('#cost-foot'), empty = $('#cost-empty');
   if (!tbody || !costEngine) return;
@@ -1225,10 +1248,10 @@ function renderCostRows() {
       <td>${entHTML(row.key)}</td>
       <td><input type="number" min="0" step="any" class="cost-qty" data-qty="${idx}" value="${row.qty}"></td>
       <td>${fromHTML}</td>
-      <td class="num">${fmtNum(c.effort)}</td>
-      <td class="num">${fmtNum(c.laborCost)}</td>
-      <td class="num" title="${esc(consTitle)}">${fmtNum(c.consumableCost)}</td>
-      <td class="num cost-total">${fmtNum(c.total)}</td>
+      <td class="num" data-cell-effort="${idx}">${fmtNum(c.effort)}</td>
+      <td class="num" data-cell-labor="${idx}">${fmtNum(c.laborCost)}</td>
+      <td class="num" data-cell-cons="${idx}" title="${esc(consTitle)}">${fmtNum(c.consumableCost)}</td>
+      <td class="num cost-total" data-cell-total="${idx}">${fmtNum(c.total)}</td>
       <td><button type="button" class="cost-del" data-del="${idx}" title="刪除">✕</button></td>
     </tr>`;
   }).join('');
@@ -1236,7 +1259,7 @@ function renderCostRows() {
   if (empty) empty.style.display = costState.rows.length ? 'none' : '';
   tbody.querySelectorAll('[data-qty]').forEach((inp) => inp.addEventListener('input', () => {
     costState.rows[Number(inp.dataset.qty)].qty = Math.max(0, Number(inp.value) || 0);
-    saveCostState(); renderCostRows();
+    saveCostState(); updateCostNumbers();
   }));
   tbody.querySelectorAll('[data-del]').forEach((btn) => btn.addEventListener('click', () => {
     costState.rows.splice(Number(btn.dataset.del), 1);
