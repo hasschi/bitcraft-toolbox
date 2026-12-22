@@ -272,6 +272,8 @@ footer {
 .cost-from-menu div { padding: 7px 9px; cursor: pointer; border-radius: 6px; }
 .cost-from-menu div:hover { background: var(--panel-2); }
 .cost-from-menu div.selected { background: var(--panel-2); outline: 1px solid var(--gold); }
+.cost-more { text-align: center; color: var(--gold); cursor: pointer; padding: 8px; border-top: 1px solid var(--line); }
+.cost-more:hover { background: var(--panel-2); }
 
 /* 道具圖示配色：Tier 底色 + 稀有度外框（遊戲 dark 主題，色值在 app.js TIER_BG_COLOR / RARITY_FRAME_COLOR） */
 .item-icon {
