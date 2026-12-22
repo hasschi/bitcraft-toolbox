@@ -86,7 +86,7 @@ python3 -m http.server 8931
 
 ## 成本計算規則
 
-- **總成本 ＝ 總 effort × effort 單價 ＋ 消耗品成本**。effort 為配方 `actions_required`；effort 單價預設 0.05 元（bounty），可編輯。
+- **總成本 ＝ 總 effort × effort 單價 ＋ 消耗品成本**。effort 為配方 `actions_required`，被動配方（熔爐等，effort 固定 1）不計勞力，但其材料分支（含燃料）照常往上算；Output 機率表 `probability` 為權重，期望數量先正規化（權重÷總權重）再計算；effort 單價預設 0.05 元（bounty），可編輯。
 - **數量分數換算**：依配方比例以分數推算（例如 1 個 T5 木板需 1.5 個樹幹），不進位到整數製作次數。
 - **配方選擇**：沿用規劃器的生產配方集合與排序（排除 Unpack／Package／Reroll、Package Cargo、inputs 含排除材料的配方）。Hexite 木材殘片與遠古砂漿在成本計算硬性排除（即使規劃器排除清單被清空也不採用含它們的配方，可加入清單／「從」選項／上游展開皆不出現）。可加入成本表的製作物限 effort ≥ 2、非建築物（產出名稱在 buildings 清單者排除）、非 Output 包裝道具。
 - **Output 機率表**：名稱以 ` Output` 結尾的道具是「多重可能結果」的包裝產出，其機率表定義在靜態資產 `ItemList_*`（possibilities：機率＋itemStacks）。本站以 `data/output-map.json`（由 ItemList 解析的期望數量表，365 項）換算：取期望數量最大的主產物計入鏈（例如樹幹×1 → 原木期望 6 個），副產物（例如 0.06 期望的附帶道具）不計入成本、也不抵扣。
