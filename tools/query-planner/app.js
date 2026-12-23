@@ -365,7 +365,8 @@ function loadExcludedSet() {
 function saveExcludedSet() {
   try { localStorage.setItem(EXCLUDED_LS_KEY, JSON.stringify([...excludedSet])); } catch (e) { /* 忽略 */ }
 }
-// 排除清單變更後：存檔 → 重算預設基礎清單（未自訂基礎清單時連動套用）→ 重畫兩個編輯器 → 有規劃目標時自動重算。
+// 排除清單變更後：存檔 → 重算預設基礎清單（未自訂基礎清單時連動套用）→ 重畫兩個編輯器
+// → 有規劃目標時自動重算 → 成本計算同步以新排除清單重建引擎並重算。
 function onExcludedChanged() {
   saveExcludedSet();
   computeDefaultBaseSet();
@@ -373,6 +374,7 @@ function onExcludedChanged() {
   renderBaseList();
   renderExcludedList();
   if (plannerTarget) runPlanner();
+  refreshCostEngine();
 }
 
 // 展開：回傳樹節點。leaf 節點計入最終表格（leafType: 'base' 基礎道具 | 'raw' 直接採集）。
@@ -1148,7 +1150,21 @@ function bindExcludedEditor() {
 // 邏輯在 cost-core.js；此處負責 UI 與狀態（localStorage）。
 const COST_LS_KEY = 'bitcraft-cost-v1';
 let costEngine = null;
-let costCraftables = []; // 可加入的製作物 key 清單
+let costOutputMap = {};
+let costCraftables = []; // 可加入的製作物 key 清單（隨排除清單變更更新）
+// 排除清單變更時以新清單重建成本引擎並重算；暫時無可用配方的列保留（數量與分支選擇不丟），
+// 僅顯示無可用配方狀態、不計入合計，解除排除後自動恢復。
+function refreshCostEngine() {
+  if (!costEngine) return; // 成本分頁尚未初始化（載入順序）
+  costEngine = CostCore.createCostEngine(DB, costOutputMap, { excludedKeys: [...excludedSet] });
+  costCraftables = costEngine.listCraftables();
+  costState.rows.forEach((r) => costEngine.normalizeRow(r));
+  renderCostConsumables();
+  renderCostRows();
+}
+function costRowAvailable(row) {
+  return costCraftables.includes(row.key);
+}
 let costState = { effortPrice: 0.05, rows: [] }; // rows: [{key, qty, branchStops:{分支key:停止key}}]（舊 fromKey 載入時遷移）
 // 5 大消耗品固定售價（元）：木工砂紙 2，其餘 10；數量依配方（同類同 Tier 相同），不提供改價
 const CONSUMABLE_PRICES = {
@@ -1206,6 +1222,7 @@ function updateCostNumbers() {
   for (const i of DB.items) if (i.tag === 'Trade Good') prices['i:' + i.id] = consumablePrice('i:' + i.id);
   let sumEffort = 0, sumLabor = 0, sumCons = 0, sumTotal = 0;
   costState.rows.forEach((row, idx) => {
+    if (!costRowAvailable(row)) return; // 無可用配方：數字欄維持「—」、不計入合計
     const c = costEngine.costOf(row.key, row.qty, costEngine.stopKeysOf(row), prices, costState.effortPrice);
     sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total;
     const set = (sel, val) => { const el = tbody.querySelector(sel); if (el) el.textContent = fmtNum(val); };
@@ -1228,10 +1245,13 @@ function renderCostRows() {
   for (const i of DB.items) if (i.tag === 'Trade Good') prices['i:' + i.id] = consumablePrice('i:' + i.id);
   let sumEffort = 0, sumLabor = 0, sumCons = 0, sumTotal = 0;
   tbody.innerHTML = costState.rows.map((row, idx) => {
-    costEngine.normalizeRow(row); // 補齊/遷移分支選擇（舊 fromKey → 所屬分支）
-    const branches = costEngine.branchesOf(row.key);
-    const c = costEngine.costOf(row.key, row.qty, costEngine.stopKeysOf(row), prices, costState.effortPrice);
-    sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total;
+    costEngine.normalizeRow(row); // 補齊/遷移分支選擇（舊 fromKey → 所屬分支；無配方時保留原選擇）
+    const available = costRowAvailable(row);
+    const branches = available ? costEngine.branchesOf(row.key) : [];
+    const c = available
+      ? costEngine.costOf(row.key, row.qty, costEngine.stopKeysOf(row), prices, costState.effortPrice)
+      : { effort: NaN, laborCost: NaN, consumableCost: NaN, consumableDetail: [], total: NaN };
+    if (available) { sumEffort += c.effort; sumLabor += c.laborCost; sumCons += c.consumableCost; sumTotal += c.total; }
     const consTitle = c.consumableDetail.map((d) => {
       const e = costEnt(d.key);
       return `${e ? displayName(e) : d.key} × ${fmtNum(d.qty)} @ ${fmtNum(d.price)} = ${fmtNum(d.cost)}`;
@@ -1249,7 +1269,7 @@ function renderCostRows() {
           </div>
         </div>
       </div>`;
-    }).join('')}</div>` : '<span class="note">（無上游）</span>';
+    }).join('')}</div>` : (available ? '<span class="note">（無上游）</span>' : '<span class="note">無可用配方（可能被排除材料擋下，解除排除後恢復）</span>');
     return `<tr>
       <td>${entHTML(row.key)}</td>
       <td><input type="number" min="0" step="any" class="cost-qty" data-qty="${idx}" value="${row.qty}"></td>
@@ -1307,12 +1327,14 @@ function renderCostRows() {
   }));
 }
 function bindCost(outputMap) {
-  costEngine = CostCore.createCostEngine(DB, outputMap, { excludedKeys: [...excludedSet] });
+  costOutputMap = outputMap || {};
+  costEngine = CostCore.createCostEngine(DB, costOutputMap, { excludedKeys: [...excludedSet] });
   costCraftables = costEngine.listCraftables();
   loadCostState();
-  costState.rows = costState.rows.filter((r) => costCraftables.includes(r.key));
-  costState.rows.forEach((r) => costEngine.normalizeRow(r)); // 舊 fromKey 遷移為分支選擇
-  saveCostState();
+  // 只移除資料中已不存在的道具；暫時無可用配方（如被排除材料擋下）的列保留，
+  // 數量與分支選擇不丟，解除排除後恢復。載入時不存檔，避免把暫時狀態寫死。
+  costState.rows = costState.rows.filter((r) => r.key.startsWith('i:') && itemsById.has(Number(r.key.slice(2))));
+  costState.rows.forEach((r) => costEngine.normalizeRow(r)); // 舊 fromKey 遷移為分支選擇（無配方時保留原選擇）
   const priceInp = $('#cost-effort-price');
   priceInp.value = costState.effortPrice;
   priceInp.addEventListener('input', () => {
