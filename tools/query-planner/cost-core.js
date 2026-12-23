@@ -194,11 +194,19 @@
     // 列狀態正規化＋舊資料遷移：
     // - 新格式 row.branchStops = {分支材料key: 選定停止材料key}
     // - 舊格式 row.fromKey（單一主幹選擇）：找到所屬分支套用，其餘分支全算（選最上游）
-    // 無效/過期選擇一律重置為該分支最上游（全算）。回傳同一 row 物件。
+    // 目前配方下無效的選擇重置為該分支最上游（全算）；但「暫時無可用配方」
+    // （如排除材料擋下全部配方）或分支暫時消失時，保留已儲存的選擇不抹除，
+    // 解除排除後即可恢復（stopKeysOf 只取目前分支的選擇，保留值不影響計算）。
+    // 回傳同一 row 物件。
     function normalizeRow(row) {
       const branches = branchesOf(row.key);
       const stops = (row.branchStops && typeof row.branchStops === 'object') ? row.branchStops : {};
-      const next = {};
+      if (!branches.length) {
+        // 無可用配方：原樣保留數量與分支選擇（fromKey 亦保留，待配方恢復再遷移）
+        row.branchStops = stops;
+        return row;
+      }
+      const next = { ...stops }; // 保留目前不存在的分支選擇，配方切換回來時恢復
       for (const b of branches) {
         let sel = stops[b.key];
         if (!b.options.includes(sel) && row.fromKey && b.options.includes(row.fromKey)) sel = row.fromKey;
@@ -210,9 +218,14 @@
       return row;
     }
 
-    // 列的停止材料集合（各分支選擇的聯集）
+    // 列的停止材料集合（只取目前配方分支的選擇；保留中的過期分支不計入）
     function stopKeysOf(row) {
-      return new Set(Object.values(row.branchStops || {}));
+      const stops = row.branchStops || {};
+      const out = new Set();
+      for (const b of branchesOf(row.key)) {
+        if (stops[b.key]) out.add(stops[b.key]);
+      }
+      return out;
     }
 
     // 可列入成本表的製作物：有生產配方、effort>=2、非建築物、非 Output 包裝道具
