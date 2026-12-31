@@ -26,7 +26,7 @@
   <!-- 快速查詢 -->
   <section id="view-search" class="view">
     <div class="searchbar">
-      <input id="q" type="search" placeholder="搜尋道具 / 裝備 / 配方…（中文、英文、Tag 都可以）" autocomplete="off">
+      <input id="q" type="search" placeholder="搜尋道具…可多關鍵字，如 plank t4、精良 木板、史詩 斧" autocomplete="off">
     </div>
     <div class="filters">
       <label>Tier
@@ -66,7 +66,7 @@
       <h2>製作規劃器</h2>
       <p class="note">選一個目標成品與數量，從資源蒐集角度遞迴展開到「基礎道具」為止：主表格列出最終需要的基礎道具與直接採集物總量，樹狀明細可看每一層的展開路徑與使用的配方；樹狀明細下方另有「材料總表」，可用 checkbox 像 todo list 一樣勾選追蹤蒐集進度（勾選狀態存瀏覽器，同一目標同數量會自動還原）。規劃器只走一般生產配方（排除拆包 Unpack／打包 Package／重鑄 Reroll 路線），且 inputs 含有「排除材料」的配方也不採用（預設排除地下城產出的 Hexite 木材殘片與遠古砂漿，可在下方編輯）；預設基礎道具另含瀝青與全部小瓶，展開到它們為止。依定案範圍，不顯示建築與技能等級需求。規劃完成後可用結果上方的「複製此規劃的連結」分享這個規劃（網址含目標與數量，打開即還原同一畫面）；道具詳情也有專屬網址（開啟詳情時網址列會更新），可用瀏覽器上一頁／下一頁切換。</p>
       <div class="planner-controls">
-        <input id="p-q" type="search" placeholder="輸入成品名稱搜尋（中文／英文）…" autocomplete="off">
+        <input id="p-q" type="search" placeholder="輸入成品名稱搜尋，可多關鍵字，如 plank t4、精良 木板…" autocomplete="off">
         <div id="p-suggest" class="suggest"></div>
         <label>數量 <input id="p-qty" type="number" min="1" value="1"></label>
         <button id="p-go" type="button">開始規劃</button>
@@ -127,7 +127,7 @@
       <h2>成本計算</h2>
       <p class="note">推算製作物從上游原料到成品的總 effort（人力）與成本：總成本 ＝ 總 effort × effort 單價 ＋ 購買消耗品（木工砂紙等 Trade Good）成本。數量以分數比例換算（例如 1.5 個樹幹），不進位到整數製作次數；Output 類配方依機率表的期望產出量換算（副產物不計入）。「從」欄位選擇起算材料：選定的材料視為已取得，其上游 effort 不計，其餘材料分支照常全額計算；預設從最上游原料起算。僅列 effort ≥ 2 的製作物，排除 Package／Unpack／Reroll 配方、建築物配方與含不可獲取資源（排除材料）的配方。</p>
       <div class="planner-controls">
-        <input id="cost-q" type="search" placeholder="搜尋製作物加入成本表（中文／英文）…" autocomplete="off">
+        <input id="cost-q" type="search" placeholder="搜尋製作物加入成本表，可多關鍵字，如 plank t4、t5 木板…" autocomplete="off">
         <div id="cost-suggest" class="suggest"></div>
         <label>effort 單價（元） <input id="cost-effort-price" type="number" min="0" step="0.01" value="0.05"></label>
       </div>
@@ -163,6 +163,7 @@
 </footer>
 
 <div id="tooltip" class="tooltip hidden"></div>
+<script src="search-core.js"></script>
 <script src="cost-core.js"></script>
 <script src="app.js"></script>
 </body>
