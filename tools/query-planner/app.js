@@ -45,6 +45,93 @@ function resolveRef(ref) {
 }
 function displayName(e) { return e.zh || e.name; }
 
+// ---- 搜尋建議共用元件（多關鍵字 + 分類頁籤，仿 Brico） ----
+// 分類：All｜物品｜貨物｜鋪路｜可放置物｜建築物，只顯示有結果的分類，All 永遠顯示；
+// 每列上方有分類小標籤。鍵盤：↑↓ 移動選取、Enter 選定、Esc 關閉；
+// ←→ 保留給輸入框游標移動，不拿來切頁籤（頁籤以滑鼠點擊切換）。
+let allSearchEnts = null; // items + cargo + buildings 的正規化實體（DB 載入後建立一次）
+function buildingEnt(b) {
+  return { key: 'b:' + b.id, kind: 'building', id: b.id, name: b.name, zh: zhName(b), tier: null, rarity: null, tag: '', icon: iconPath(b.icon), raw: b };
+}
+function getAllSearchEnts() {
+  if (!allSearchEnts) {
+    allSearchEnts = [
+      ...DB.items.map((it) => resolveRef({ item_id: it.id, cargo_id: null })),
+      ...DB.cargo.map((c) => resolveRef({ item_id: null, cargo_id: c.id, type: 1 })),
+      ...(DB.buildings || []).map(buildingEnt),
+    ].filter(Boolean);
+    for (const e of allSearchEnts) e.category = SearchCore.categoryOf(e);
+  }
+  return allSearchEnts;
+}
+// opts: { initialShown, isSelectable(ent), disabledNote(ent), onSelect(ent) }
+function makeSuggest(input, box, opts) {
+  let hits = [], activeTab = 'all', shown = opts.initialShown || 8, activeIdx = -1;
+  const selectable = (e) => !opts.isSelectable || opts.isSelectable(e);
+  function visible() {
+    return activeTab === 'all' ? hits : hits.filter((e) => e.category === activeTab);
+  }
+  function render() {
+    const list = visible();
+    const groups = SearchCore.groupCounts(hits);
+    const tabs = [{ id: 'all', label: 'All', count: hits.length }, ...groups];
+    const rows = list.slice(0, shown);
+    const remain = list.length - rows.length;
+    box.innerHTML = (hits.length ? `<div class="suggest-tabs">${tabs.map((t) =>
+      `<button type="button" data-suggest-tab="${t.id}" class="${t.id === activeTab ? 'active' : ''}">${esc(t.label)} <span class="suggest-tab-count">${t.count}</span></button>`).join('')}</div>` : '')
+      + rows.map((e, i) => {
+        const dis = !selectable(e);
+        return `<div class="suggest-row${dis ? ' disabled' : ''}${i === activeIdx ? ' active' : ''}" data-suggest-row="${i}"${dis ? ` title="${esc(opts.disabledNote ? opts.disabledNote(e) : '此分類僅供查詢')}"` : ''}>
+          <div class="suggest-cat">${esc(SearchCore.CATEGORY_LABEL[e.category] || e.category)}</div>
+          <div class="suggest-main">${iconHTML(e)}<span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span>${e.tier != null && e.tier >= 0 ? `<span class="sub-name">Tier ${e.tier}</span>` : ''}${dis ? `<span class="sub-name">${esc(opts.disabledNote ? opts.disabledNote(e) : '僅供查詢')}</span>` : ''}</div>
+        </div>`;
+      }).join('')
+      + (remain > 0 ? `<div class="suggest-more" data-suggest-more>顯示更多（還有 ${remain} 筆，共 ${list.length} 筆）</div>` : '')
+      + (hits.length && !list.length ? '<div class="suggest-empty">此分類沒有結果</div>' : '');
+    box.style.display = hits.length ? '' : 'none';
+    box.querySelectorAll('[data-suggest-tab]').forEach((btn) => btn.addEventListener('mousedown', (ev) => {
+      ev.preventDefault(); // 保持輸入框焦點
+      activeTab = btn.dataset.suggestTab;
+      shown = opts.initialShown || 8;
+      activeIdx = -1;
+      render();
+    }));
+    box.querySelectorAll('[data-suggest-row]').forEach((row) => row.addEventListener('mousedown', (ev) => {
+      ev.preventDefault();
+      const e = rows[Number(row.dataset.suggestRow)];
+      if (e && selectable(e)) opts.onSelect(e);
+    }));
+    const more = box.querySelector('[data-suggest-more]');
+    if (more) more.addEventListener('mousedown', (ev) => { ev.preventDefault(); shown += 20; render(); });
+  }
+  input.addEventListener('keydown', (ev) => {
+    if (!hits.length) return;
+    const list = visible().slice(0, shown);
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      const dir = ev.key === 'ArrowDown' ? 1 : -1;
+      let i = activeIdx;
+      for (let n = 0; n < list.length; n++) {
+        i = (i + dir + list.length) % list.length;
+        if (selectable(list[i])) break;
+      }
+      activeIdx = i;
+      render();
+      const el = box.querySelector(`[data-suggest-row="${activeIdx}"]`);
+      if (el) el.scrollIntoView({ block: 'nearest' });
+    } else if (ev.key === 'Enter' && activeIdx >= 0 && list[activeIdx] && selectable(list[activeIdx])) {
+      ev.preventDefault();
+      opts.onSelect(list[activeIdx]);
+    } else if (ev.key === 'Escape') {
+      hits = []; box.innerHTML = ''; box.style.display = 'none';
+    }
+  });
+  return {
+    update(newHits) { hits = newHits; activeTab = 'all'; shown = opts.initialShown || 8; activeIdx = -1; render(); },
+    clear() { hits = []; box.innerHTML = ''; box.style.display = 'none'; },
+  };
+}
+
 function indexData(d) {
   for (const it of d.items) itemsById.set(it.id, it);
   for (const c of d.cargo) cargoById.set(c.id, c);
@@ -127,7 +214,7 @@ function itemCardHTML(ent, { compact = false } = {}) {
 
 // ---- 快速查詢 ----
 function runSearch() {
-  const q = $('#q').value.trim().toLowerCase();
+  const q = $('#q').value.trim();
   const tier = $('#f-tier').value, tag = $('#f-tag').value, rarity = $('#f-rarity').value, skill = $('#f-skill').value;
   const skillSet = skill ? skillItems.get(skill) : null;
   let list = DB.items.filter((it) => {
@@ -135,12 +222,9 @@ function runSearch() {
     if (tag && it.tag !== tag) return false;
     if (rarity !== '' && String(it.rarity) !== rarity) return false;
     if (skillSet && !skillSet.has(it.id)) return false;
-    if (q) {
-      const hay = `${zhName(it)} ${it.name} ${it.tag || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
     return true;
   });
+  list = SearchCore.search(list, q); // 多關鍵字 AND（plank t4、精良 木板、史詩 斧），依相關性排序
   const total = list.length;
   list = list.slice(0, 200);
   $('#result-count').textContent = total.toLocaleString() + ' 筆' + (total > 200 ? '（顯示前 200 筆）' : '');
@@ -957,10 +1041,10 @@ function runPlanner() {
   const tree = expandPlan(plannerTarget.key, qty, new Set());
   const totals = new Map();
   collectTotals(tree, totals);
-  const ent = resolveRef({ item_id: plannerTarget.id, cargo_id: null });
+  const ent = resolveRef(keyToRef(plannerTarget.key));
   $('#p-target').innerHTML = `目標：<strong>${esc(displayName(ent))} × ${qty}</strong>`;
   const rows = [...totals.values()].filter((t) => t.ent).sort((a, b) => (b.qty - a.qty) || displayName(a.ent).localeCompare(displayName(b.ent)));
-  todoStorageKey = todoKeyFor(plannerTarget.id, qty);
+  todoStorageKey = todoKeyFor(plannerTarget.key.startsWith('c:') ? 'c' + plannerTarget.id : plannerTarget.id, qty);
   todoChecked = loadTodoChecked(todoStorageKey);
   currentRows = rows;
   // 有背包資料時做樹狀感知比對：背包已有的成品先抵扣其下層需求，還缺以抵扣後為準。
@@ -1036,20 +1120,22 @@ function bindPlanner() {
     savePlanSort();
     if (plannerTarget) runPlanner();
   });
-  $('#p-q').addEventListener('input', () => {
-    const q = $('#p-q').value.trim().toLowerCase();
-    const box = $('#p-suggest');
-    if (q.length < 2) { box.innerHTML = ''; return; }
-    const hits = DB.items.filter((it) => `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}">${iconHTML(it)}<span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
-    box.querySelectorAll('div').forEach((d) => d.addEventListener('click', () => {
-      const it = itemsById.get(Number(d.dataset.id));
-      plannerTarget = { key: 'i:' + it.id, id: it.id };
-      $('#p-q').value = zhName(it);
-      box.innerHTML = '';
+  const plannerSuggest = makeSuggest($('#p-q'), $('#p-suggest'), {
+    initialShown: 8,
+    isSelectable: (e) => e.kind === 'item' || e.kind === 'cargo',
+    disabledNote: () => '建築物僅供查詢，規劃器不支援',
+    onSelect: (e) => {
+      plannerTarget = { key: e.key, id: e.id };
+      $('#p-q').value = displayName(e);
+      plannerSuggest.clear();
       runPlanner();
       pushPlanURL();
-    }));
+    },
+  });
+  $('#p-q').addEventListener('input', () => {
+    const q = $('#p-q').value.trim();
+    if (!q) { plannerSuggest.clear(); return; }
+    plannerSuggest.update(SearchCore.search(getAllSearchEnts(), q));
   });
   $('#p-go').addEventListener('click', () => { runPlanner(); pushPlanURL(); });
   $('#p-qty').addEventListener('change', () => { if (plannerTarget) { runPlanner(); pushPlanURL(); } });
@@ -1058,10 +1144,10 @@ function bindPlanner() {
 // ---- 基礎道具清單編輯 ----
 function renderBaseList() {
   $('#base-count').textContent = baseSet.size.toLocaleString();
-  const q = ($('#base-q').value || '').trim().toLowerCase();
+  const q = ($('#base-q').value || '').trim();
   const entries = [...baseSet].map((k) => resolveRef(keyToRef(k))).filter(Boolean)
     .sort((a, b) => ((a.tier ?? 99) - (b.tier ?? 99)) || displayName(a).localeCompare(displayName(b)));
-  const filtered = q ? entries.filter((e) => `${e.zh} ${e.name}`.toLowerCase().includes(q)) : entries;
+  const filtered = SearchCore.search(entries, q);
   const shown = filtered.slice(0, 200);
   $('#base-list').innerHTML =
     shown.map((e) => `<div class="base-row">${iconHTML(e)}<span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-remove="${esc(e.key)}">移除</button></div>`).join('') +
@@ -1079,20 +1165,21 @@ function bindBaseEditor() {
     renderBaseList();
     if (plannerTarget) runPlanner();
   });
-  $('#base-add-q').addEventListener('input', () => {
-    const q = $('#base-add-q').value.trim().toLowerCase();
-    const box = $('#base-add-suggest');
-    if (q.length < 2) { box.innerHTML = ''; return; }
-    const hits = DB.items.filter((it) => !baseSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}">${iconHTML(it)}<span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
-    box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
-      baseSet.add('i:' + Number(dv.dataset.id));
+  const baseSuggest = makeSuggest($('#base-add-q'), $('#base-add-suggest'), {
+    initialShown: 8,
+    onSelect: (e) => {
+      baseSet.add(e.key);
       saveBaseSet();
       $('#base-add-q').value = '';
-      box.innerHTML = '';
+      baseSuggest.clear();
       renderBaseList();
       if (plannerTarget) runPlanner();
-    }));
+    },
+  });
+  $('#base-add-q').addEventListener('input', () => {
+    const q = $('#base-add-q').value.trim();
+    if (!q) { baseSuggest.clear(); return; }
+    baseSuggest.update(SearchCore.search(getAllSearchEnts().filter((e) => e.kind === 'item' && !baseSet.has(e.key)), q));
   });
   $('#base-reset').addEventListener('click', () => {
     baseSet = new Set(defaultBaseSet);
@@ -1107,10 +1194,10 @@ function renderExcludedList() {
   const countEl = $('#excl-count');
   if (!countEl) return;
   countEl.textContent = excludedSet.size.toLocaleString();
-  const q = ($('#excl-q').value || '').trim().toLowerCase();
+  const q = ($('#excl-q').value || '').trim();
   const entries = [...excludedSet].map((k) => resolveRef(keyToRef(k))).filter(Boolean)
     .sort((a, b) => ((a.tier ?? 99) - (b.tier ?? 99)) || displayName(a).localeCompare(displayName(b)));
-  const filtered = q ? entries.filter((e) => `${e.zh} ${e.name}`.toLowerCase().includes(q)) : entries;
+  const filtered = SearchCore.search(entries, q);
   const shown = filtered.slice(0, 200);
   $('#excl-list').innerHTML =
     shown.map((e) => `<div class="base-row">${iconHTML(e)}<span>${esc(displayName(e))}</span><span class="sub-name">${esc(e.name || '')}</span><span class="sub-name">${e.tier != null && e.tier >= 0 ? 'Tier ' + e.tier : ''}</span><button type="button" data-excl-remove="${esc(e.key)}">移除</button></div>`).join('') +
@@ -1127,18 +1214,19 @@ function bindExcludedEditor() {
     excludedSet.delete(btn.dataset.exclRemove);
     onExcludedChanged();
   });
-  $('#excl-add-q').addEventListener('input', () => {
-    const q = $('#excl-add-q').value.trim().toLowerCase();
-    const box = $('#excl-add-suggest');
-    if (q.length < 2) { box.innerHTML = ''; return; }
-    const hits = DB.items.filter((it) => !excludedSet.has('i:' + it.id) && `${zhName(it)} ${it.name}`.toLowerCase().includes(q)).slice(0, 8);
-    box.innerHTML = hits.map((it) => `<div data-id="${it.id}">${iconHTML(it)}<span>${esc(zhName(it))}</span><span style="color:var(--muted)"> ${esc(it.name)}</span>${it.tier != null && it.tier >= 0 ? `<span style="color:var(--muted)"> · Tier ${it.tier}</span>` : ''}</div>`).join('');
-    box.querySelectorAll('div').forEach((dv) => dv.addEventListener('click', () => {
-      excludedSet.add('i:' + Number(dv.dataset.id));
+  const exclSuggest = makeSuggest($('#excl-add-q'), $('#excl-add-suggest'), {
+    initialShown: 8,
+    onSelect: (e) => {
+      excludedSet.add(e.key);
       $('#excl-add-q').value = '';
-      box.innerHTML = '';
+      exclSuggest.clear();
       onExcludedChanged();
-    }));
+    },
+  });
+  $('#excl-add-q').addEventListener('input', () => {
+    const q = $('#excl-add-q').value.trim();
+    if (!q) { exclSuggest.clear(); return; }
+    exclSuggest.update(SearchCore.search(getAllSearchEnts().filter((e) => e.kind === 'item' && !excludedSet.has(e.key)), q));
   });
   $('#excl-reset').addEventListener('click', () => {
     excludedSet = new Set(DEFAULT_EXCLUDED_KEYS);
@@ -1350,35 +1438,21 @@ function bindCost(outputMap) {
   window.addEventListener('resize', closeFromMenus);
   document.addEventListener('scroll', closeFromMenus, true);
   const q = $('#cost-q'), box = $('#cost-suggest');
-  let suggestHits = [], suggestShown = 10;
-  function renderSuggest() {
-    const shown = suggestHits.slice(0, suggestShown);
-    const remain = suggestHits.length - shown.length;
-    box.innerHTML = shown.map((e) => `<div data-cost-add="${e.key}">${entHTML(e.key)} <span class="sub-name">${esc(e.name)}</span></div>`).join('')
-      + (remain > 0 ? `<div data-cost-more class="cost-more">顯示更多（還有 ${remain} 筆，共 ${suggestHits.length} 筆）</div>` : '');
-    box.style.display = suggestHits.length ? '' : 'none';
-    box.querySelectorAll('[data-cost-add]').forEach((d) => d.addEventListener('click', () => {
-      const key = d.dataset.costAdd;
-      const row = costEngine.normalizeRow({ key, qty: 1, branchStops: {} }); // 預設各分支全算
+  const costSuggest = makeSuggest(q, box, {
+    initialShown: 10,
+    isSelectable: (e) => e.kind === 'item' && costCraftables.includes(e.key),
+    disabledNote: (e) => (e.kind === 'item' ? '無可用配方，不能加入成本表' : '僅供查詢，不能加入成本表'),
+    onSelect: (e) => {
+      const row = costEngine.normalizeRow({ key: e.key, qty: 1, branchStops: {} }); // 預設各分支全算
       costState.rows.push(row);
       saveCostState(); renderCostRows();
-      q.value = ''; suggestHits = []; box.innerHTML = ''; box.style.display = 'none';
-    }));
-    const more = box.querySelector('[data-cost-more]');
-    if (more) more.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      suggestShown += 20;
-      renderSuggest();
-    });
-  }
+      q.value = ''; costSuggest.clear();
+    },
+  });
   q.addEventListener('input', () => {
-    const s = q.value.trim().toLowerCase();
-    if (!s) { suggestHits = []; box.innerHTML = ''; box.style.display = 'none'; return; }
-    suggestHits = costCraftables
-      .map((k) => costEnt(k))
-      .filter((e) => e && `${e.zh} ${e.name}`.toLowerCase().includes(s));
-    suggestShown = 10;
-    renderSuggest();
+    const s = q.value.trim();
+    if (!s) { costSuggest.clear(); return; }
+    costSuggest.update(SearchCore.search(getAllSearchEnts(), s));
   });
 }
 
@@ -1424,7 +1498,7 @@ function buildPlanURL() {
   return url ? url.toString() : location.href;
 }
 function pushPlanURL() {
-  if (!plannerTarget) return;
+  if (!plannerTarget || !plannerTarget.key.startsWith('i:')) return;
   const params = new URLSearchParams(location.search);
   if (params.get('plan') === String(plannerTarget.id) && params.get('qty') === String(currentPlanQty()) && !params.has('item')) return;
   const url = routeURL((p) => { p.set('plan', String(plannerTarget.id)); p.set('qty', String(currentPlanQty())); p.delete('item'); });
