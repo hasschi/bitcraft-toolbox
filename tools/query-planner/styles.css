@@ -94,9 +94,20 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
   background: #120e0a; border: 1px solid var(--line); border-radius: 8px;
   max-height: 320px; overflow: auto; margin-top: 4px;
 }
-.suggest div { display: flex; gap: 8px; align-items: center; padding: 8px 10px; cursor: pointer; font-size: 14px; }
-.suggest div:hover { background: var(--panel-2); }
+.suggest-tabs { display: flex; gap: 2px; flex-wrap: wrap; padding: 6px 8px 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #120e0a; z-index: 1; }
+.suggest-tabs button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); padding: 6px 8px; cursor: pointer; font-size: 13px; }
+.suggest-tabs button:hover { color: var(--text); }
+.suggest-tabs button.active { color: var(--text); border-bottom-color: var(--gold); font-weight: 700; }
+.suggest-tab-count { opacity: .75; font-size: 12px; }
+.suggest-row { padding: 6px 10px; cursor: pointer; font-size: 14px; }
+.suggest-row:hover, .suggest-row.active { background: var(--panel-2); }
+.suggest-row.disabled { opacity: .55; cursor: default; }
+.suggest-cat { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.suggest-main { display: flex; gap: 8px; align-items: center; }
 .suggest img { width: 28px; height: 28px; object-fit: contain; }
+.suggest-more { padding: 8px 10px; cursor: pointer; font-size: 13px; color: var(--muted); text-align: center; }
+.suggest-more:hover { background: var(--panel-2); color: var(--text); }
+.suggest-empty { padding: 8px 10px; font-size: 13px; color: var(--muted); }
 .p-target { font-size: 15px; margin: 16px 0 8px; }
 /* 可分享連結：複製規劃連結按鈕、詳情返回列表 */
 .plan-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 2px; }
