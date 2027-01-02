@@ -10,6 +10,10 @@
 //   tiles_maintenance 依 claim_tile_cost 級距邊際累計；
 //   upkeep_multiplier = max(1, exp(5.5 × (5.65 − num_tile_neighbors / num_tiles)))。
 // - 歸零倒數（小時）≈ supplies / full_maintenance（每小時 tick 扣除、四捨五入，誤差 < 1 小時）。
+// - 開放加入＝有招募單（claim_recruitment_state，remaining_stock > 0）：申請即加入
+//   （claim_apply_for_recruitment 只查 stock 與技能門檻、無距離/費用；required_approval
+//   欄位存在但快照未實作，申請不需核准）。新成員權限全關、無加入冷卻，立刻適用
+//   成員 24h 門檻 → 開放加入且 supplies < 成員門檻 = 外人加入後可直接接管。
 //
 // 注意：判定為依公開資料推導，非伺服端旗標；live 版（1.1）機制未驗證，
 // 歸零窗口可能極短，不承諾歸零後領地還在。
@@ -28,6 +32,14 @@
   var LEVEL_LABEL = { member: '成員', officer: 'officer', 'co-owner': 'co-owner' };
 
   var COUNTDOWN_WINDOW_HOURS = 72; // 「即將歸零」主列表窗口
+
+  // 招募單技能門檻 skill_id → 繁中名（靜態資料 skills 表；1 = ANY 任何技能）
+  var SKILL_NAMES = {
+    1: '任何', 2: '伐木', 3: '木工', 4: '石工', 5: '採礦', 6: '鍛造', 7: '學者',
+    8: '製皮', 9: '狩獵', 10: '裁縫', 11: '農耕', 12: '釣魚', 13: '烹飪',
+    14: '採集', 15: '建造', 17: '馴服', 18: '獵殺者', 19: '經商',
+    21: '航海', 22: 'Hexite採集',
+  };
 
   function tilesMaintenance(numTiles) {
     var tiles = Math.max(0, Number(numTiles) || 0);
@@ -86,30 +98,70 @@
     return null;
   }
 
+  // 距成員（24h）門檻還要幾小時：已低於門檻回 0；維護費 ≤ 0 回 Infinity。
+  // 門檻為嚴格小於，故分子 +1（supplies 須降到 required-1）。
+  function hoursToMemberThreshold(supplies, maintenance) {
+    var s = Number(supplies);
+    var req = requiredSupplies(maintenance, TAKEOVER_HOURS.member);
+    if (s < req) return 0;
+    if (!(maintenance > 0)) return Infinity;
+    return (s - req + 1) / maintenance;
+  }
+
+  // 招募單陣列 → 開放加入摘要；無有效單（stock ≤ 0）回 null。
+  // easiest = 門檻最低的一張（ANY 優先、再比等級），代表外人加入的最低條件。
+  function summarizeRecruitment(orders) {
+    var open = (orders || []).filter(function (o) { return Number(o.remaining_stock) > 0; });
+    if (!open.length) return null;
+    var easiest = open.slice().sort(function (a, b) {
+      var ka = (Number(a.required_skill_id) === 1 ? 0 : 1) * 1000 + (Number(a.required_skill_level) || 0);
+      var kb = (Number(b.required_skill_id) === 1 ? 0 : 1) * 1000 + (Number(b.required_skill_level) || 0);
+      return ka - kb;
+    })[0];
+    return {
+      openJoin: true,
+      orderCount: open.length,
+      totalStock: open.reduce(function (n, o) { return n + Number(o.remaining_stock); }, 0),
+      requiredSkillId: Number(easiest.required_skill_id) || 1,
+      requiredSkillLevel: Number(easiest.required_skill_level) || 0,
+      anyApproval: open.some(function (o) { return !!o.required_approval; }),
+    };
+  }
+
   // 分層判定：
   // - 'outsider'：外人可接管（supplies ≤ 0，或已知零成員）
+  // - 'open-join'：開放加入（有招募單）且 supplies 已低於成員 24h 門檻，
+  //   外人加入成為成員後可直接接管（視同可接管，須先加入）
   // - 'member'：supplies > 0 且已低於某成員等級門檻（需為該等級以上成員）
-  // - 'countdown'：supplies > 0、未達門檻，但歸零倒數 < 72h
+  // - 'countdown'：supplies > 0、未達門檻，但歸零倒數 < 72h；
+  //   開放加入者改以「距成員門檻 < 72h」入列（可行動時間點較歸零早）
   // - null：不在列表範圍
   // memberCount 未知時傳 null（零成員判定僅涵蓋已查成員的候選領地）。
+  // actionableHours = 外人最早可行動時間：開放加入取距成員門檻與歸零較早者。
   function classify(input) {
     var supplies = Number(input.supplies);
     var maintenance = Number(input.maintenance) || 0;
     var left = hoursLeft(supplies, maintenance);
+    var toMember = hoursToMemberThreshold(supplies, maintenance);
+    var actionable = input.openJoin ? Math.min(left, toMember) : left;
+    var base = { hoursLeft: left, hoursToMember: toMember, actionableHours: actionable };
     if (supplies <= 0 || input.memberCount === 0) {
-      return { layer: 'outsider', hoursLeft: left, takeoverLevel: null };
+      return Object.assign(base, { layer: 'outsider', takeoverLevel: null });
+    }
+    if (input.openJoin && toMember === 0) {
+      return Object.assign(base, { layer: 'open-join', takeoverLevel: 'member' });
     }
     var level = lowestTakeoverLevel(supplies, maintenance);
-    if (level) return { layer: 'member', hoursLeft: left, takeoverLevel: level };
-    if (left < COUNTDOWN_WINDOW_HOURS) {
-      return { layer: 'countdown', hoursLeft: left, takeoverLevel: null };
+    if (level) return Object.assign(base, { layer: 'member', takeoverLevel: level });
+    if (actionable < COUNTDOWN_WINDOW_HOURS) {
+      return Object.assign(base, { layer: 'countdown', takeoverLevel: null });
     }
-    return { layer: null, hoursLeft: left, takeoverLevel: null };
+    return Object.assign(base, { layer: null, takeoverLevel: null });
   }
 
   // 我（level 等級成員；null = 非成員）現在能否接管此列
   function canTake(row, level) {
-    if (row.layer === 'outsider') return true;
+    if (row.layer === 'outsider' || row.layer === 'open-join') return true;
     if (!level || !(Number(row.supplies) > 0)) return false;
     return Number(row.supplies) <
       requiredSupplies(row.maintenance, TAKEOVER_HOURS[level]);
@@ -165,7 +217,7 @@
   // membersByClaimId 可選：已查到成員資料的領地（候選＋未知 supplies 者）以實際
   // 成員數判定，零成員即使 supplies 很高也列為 outsider；未查者成員數未知（null），
   // 零成員判定待 applyMembers 併入後重算。
-  function buildRows(region, claims, locals, membersByClaimId) {
+  function buildRows(region, claims, locals, membersByClaimId, recruitmentByClaimId) {
     var localById = new Map();
     (locals || []).forEach(function (l) { localById.set(String(l.entity_id), l); });
     var rows = [], unknownClaimIds = [];
@@ -176,9 +228,12 @@
       if (!local) { unknownClaimIds.push(id); return; }
       var maintenance = fullMaintenance(local);
       var knownMembers = membersByClaimId ? membersByClaimId[id] : undefined;
+      var recruit = recruitmentByClaimId
+        ? summarizeRecruitment(recruitmentByClaimId[id]) : null;
       var c = classify({
         supplies: local.supplies, maintenance: maintenance,
         memberCount: knownMembers ? knownMembers.length : null,
+        openJoin: !!recruit,
       });
       if (!c.layer) return;
       rows.push({
@@ -193,6 +248,10 @@
         numTiles: Number(local.num_tiles) || 0,
         maintenance: maintenance,
         hoursLeft: c.hoursLeft,
+        hoursToMember: c.hoursToMember,
+        actionableHours: c.actionableHours,
+        openJoin: !!recruit,
+        recruit: recruit,
         layer: c.layer,
         takeoverLevel: c.takeoverLevel,
         coord: parseLocation(local.location),
@@ -222,10 +281,13 @@
       }
       var c = classify({
         supplies: row.supplies, maintenance: row.maintenance, memberCount: row.memberCount,
+        openJoin: !!row.openJoin,
       });
       row.layer = c.layer;
       row.takeoverLevel = c.takeoverLevel;
       row.hoursLeft = c.hoursLeft;
+      row.hoursToMember = c.hoursToMember;
+      row.actionableHours = c.actionableHours;
     });
     return rows.filter(function (r) { return r.layer; });
   }
@@ -245,7 +307,7 @@
       return true;
     });
     var key = {
-      countdown: function (r) { return r.hoursLeft; },
+      countdown: function (r) { return r.actionableHours != null ? r.actionableHours : r.hoursLeft; },
       supplies: function (r) { return r.supplies; },
       maintenance: function (r) { return -r.maintenance; },
       treasury: function (r) { return -r.treasury; },
@@ -255,7 +317,9 @@
     out.sort(function (a, b) {
       var d = key(a) - key(b);
       if (d) return d;
-      return (a.hoursLeft - b.hoursLeft) || String(a.name).localeCompare(String(b.name));
+      return ((a.actionableHours != null ? a.actionableHours : a.hoursLeft) -
+        (b.actionableHours != null ? b.actionableHours : b.hoursLeft)) ||
+        String(a.name).localeCompare(String(b.name));
     });
     return out;
   }
@@ -281,6 +345,9 @@
     hoursLeft: hoursLeft,
     memberLevel: memberLevel,
     lowestTakeoverLevel: lowestTakeoverLevel,
+    hoursToMemberThreshold: hoursToMemberThreshold,
+    summarizeRecruitment: summarizeRecruitment,
+    SKILL_NAMES: SKILL_NAMES,
     classify: classify,
     canTake: canTake,
     parseLocation: parseLocation,
