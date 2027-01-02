@@ -48,14 +48,20 @@
   </section>
 
   <section>
-    <h2>② 即將歸零（倒數 &lt; 72 小時）</h2>
-    <p class="section-note">依 supplies ÷ 每小時維護費推算的歸零倒數排序。歸零後外人可接管，但不保證歸零當下領地還在（可能已被接管、補給或清除）。</p>
+    <h2>② 開放加入可直接接管</h2>
+    <p class="section-note">有招募單開放加入、且 supplies 已低於成員（24h 維護費）門檻的領地：外人先申請加入成為成員（招募單申請即加入、無核准），立刻適用成員門檻，站在 totem 3 小格內即可接管。視同可接管，僅多一步加入；須符合招募單技能門檻（多數無門檻）。</p>
+    <div class="table-wrap"><table id="open-join-table"></table></div>
+  </section>
+
+  <section>
+    <h2>③ 即將歸零（倒數 &lt; 72 小時）</h2>
+    <p class="section-note">依 supplies ÷ 每小時維護費推算的歸零倒數排序。開放加入的領地會標記「開放加入」與較早的可行動時間點（supplies 降到成員 24h 門檻即可加入接管，不必等歸零），並以該時間入列排序。歸零後外人可接管，但不保證歸零當下領地還在（可能已被接管、補給或清除）。</p>
     <div class="table-wrap"><table id="countdown-table"></table></div>
   </section>
 
   <section>
-    <h2>③ 成員門檻內（需為該領地成員）</h2>
-    <p class="section-note">② 的子集：supplies 已低於成員（24h 維護費）／officer（48h）／co-owner（72h）門檻，該等級以上成員現在即可接管；非成員在補給歸零前不能接管。</p>
+    <h2>④ 成員門檻內（需為該領地成員）</h2>
+    <p class="section-note">③ 的子集（含 ②）：supplies 已低於成員（24h 維護費）／officer（48h）／co-owner（72h）門檻，該等級以上成員現在即可接管；非成員除非領地開放加入，否則在補給歸零前不能接管。</p>
     <div class="table-wrap"><table id="member-table"></table></div>
   </section>
 
@@ -64,6 +70,7 @@
     <ul>
       <li><strong>「成員無人在線」定義</strong>：該領地成員無人在線——以 9 區在線玩家名單聯集比對成員名單（成員在任何一區上線都算在線）。非成員路人站在領地內不在此定義內，不影響接管合法性。</li>
       <li>接管條件依公開資料<strong>推導</strong>，非伺服端旗標：零成員或 supplies ≤ 0 時外人可接管；supplies &gt; 0 僅現有成員，且 supplies 須嚴格小於 trunc（維護費）×24／48／72 小時門檻。機制來自 2026-12-04 開源快照與 live 參數實查，現行版本（1.1）未實機驗證。</li>
+      <li><strong>開放加入判定</strong>：領地有招募單（claim_recruitment_state，名額 &gt; 0）即視為開放加入。快照中申請招募只查名額與技能門檻、無距離與費用，<code>required_approval</code>（需核准）欄位存在但未實作、申請即加入；新成員無加入冷卻、立刻適用成員 24h 門檻。若 1.1 已實作核准制，② 的判定會高估，頁面無法偵測。</li>
       <li>歸零倒數 = supplies ÷ 維護費／小時（維護費依格數級距、形狀倍率與建築維護費精確重算；每小時 tick 扣除，誤差 &lt; 1 小時）。原成員補給或路人賣補給都會改變倒數。</li>
       <li>接管免費、無冷卻、無保護期，須親赴 totem 3 小格內操作；接管後 supplies 不重置（歸零接管後仍為 0），須立刻補給，否則任何人可再搶。原成員（含原 owner）與金庫 treasury 保留。</li>
       <li>資料以區域為單位快取 5 分鐘（狀態列顯示資料時間，可按「重新整理資料」強制更新），在線狀態可能有數分鐘延遲。連線失敗的區域會標示，結果可能不完整。</li>
