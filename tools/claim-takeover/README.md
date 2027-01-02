@@ -97,3 +97,7 @@
 node claim-core.test.js   # 維護費公式、門檻 trunc、倒數、分層、在線交集、篩選排序
 node --check app.js && node --check claim-core.js
 ```
+
+## BitJita 地圖串接
+
+領地名稱（與座標）點擊後在右側面板以 iframe 嵌入 BitJita 地圖置中顯示，名稱旁 ↗ 新分頁開啟。URL 格式（BitJita 前端 hash 狀態）：`https://bitjita.com/map#4.5/<N>/<E>&sel=claim:<claimId>`，嵌入版加 `?embed=1`；N/E 為遊戲大格座標，與 totem 座標一致。勾選「追蹤 Yomu」會附加 `&pid=<entityId>`，地圖改置中到玩家即時位置。參考的 Map Link Generator 實際嵌入的是 bitcraftmap.com（`center=x,z&resourceId=&playerId=` 小格座標），本頁採 BitJita 原生格式。
