@@ -1,7 +1,8 @@
 /* 可接管領地 — 瀏覽器直連社群 relay（relay.bitcraftsync.app）唯讀公開資料表。
    每區查詢策略（比照市集攤位頁：stagger 連線、IndexedDB 快取 5 分鐘）：
    1. claim_state WHERE neutral=false ＋ claim_local_state WHERE supplies>0 AND supplies<上限
-      ＋ signed_in_player_state。
+      ＋ signed_in_player_state ＋ claim_recruitment_state（招募單＝開放加入；
+      開放加入且 supplies 低於成員 24h 門檻者，外人加入後可直接接管）。
    2. 候選（歸零倒數 <72h 或已達成員門檻）與 supplies 未知者（≤0 或 ≥上限）
       逐筆查 claim_member_state / claim_tech_state，owner 名字查 player_username_state；
       supplies 未知者另逐筆補查 claim_local_state 以分辨歸零 vs 充足。
@@ -163,12 +164,18 @@ async function fetchRegion(rg) {
       "SELECT * FROM claim_state WHERE neutral = false",
       `SELECT * FROM claim_local_state WHERE supplies > 0 AND supplies < ${SUPPLIES_CAP}`,
       "SELECT * FROM signed_in_player_state",
+      "SELECT * FROM claim_recruitment_state",
     ]);
+    const recruitment = {};
+    for (const o of t.claim_recruitment_state || []) {
+      const key = String(o.claim_entity_id);
+      (recruitment[key] = recruitment[key] || []).push(o);
+    }
     const claims = t.claim_state || [];
     const locals = t.claim_local_state || [];
     const signedIn = (t.signed_in_player_state || []).map(r => String(r.entity_id));
 
-    const first = Core.buildRows(rg, claims, locals);
+    const first = Core.buildRows(rg, claims, locals, null, recruitment);
     const candidateIds = new Set(first.rows.map(r => r.claimId));
     const detailIds = [...new Set([...candidateIds, ...first.unknownClaimIds])];
 
@@ -194,7 +201,7 @@ async function fetchRegion(rg) {
       for (const u of dt.player_username_state || []) ownerNames[String(u.entity_id)] = u.username;
     }
     await ensureTechDesc(c);
-    return { ts: Date.now(), claims, locals, signedIn, members, learned, ownerNames };
+    return { ts: Date.now(), claims, locals, signedIn, members, learned, ownerNames, recruitment };
   } finally { c.close(); }
 }
 
@@ -202,9 +209,10 @@ async function fetchRegion(rg) {
 async function loadRegion(rg, force = false) {
   const now = Date.now();
   const mem = regionCache.get(rg.id);
-  if (!force && mem && now - mem.ts < CACHE_TTL) return { data: mem, source: "cache" };
+  if (!force && mem && mem.recruitment && now - mem.ts < CACHE_TTL) return { data: mem, source: "cache" };
   const stored = mem ? null : await idbGet(rg.id);
-  const cached = mem || stored;
+  let cached = mem || stored;
+  if (cached && !cached.recruitment) cached = null; // 舊版快取無招募單資料，強制重抓
   if (!force && cached && now - cached.ts < CACHE_TTL) {
     regionCache.set(rg.id, cached);
     return { data: cached, source: "cache" };
@@ -245,7 +253,7 @@ async function loadAll(force = false) {
   for (const rg of REGIONS) {
     const e = entries.get(rg.id);
     if (!e) continue;
-    const built = Core.buildRows(rg, e.claims, e.locals, e.members);
+    const built = Core.buildRows(rg, e.claims, e.locals, e.members, e.recruitment);
     const applied = Core.applyMembers(built.rows, e.members, signedInUnion);
     for (const r of applied) {
       r.dataTs = e.ts;
@@ -323,19 +331,32 @@ async function lookupMe() {
 }
 
 /* ---------- 渲染 ---------- */
+function recruitText(r) {
+  if (!r.recruit) return "";
+  const { requiredSkillId, requiredSkillLevel, totalStock } = r.recruit;
+  const req = requiredSkillId === 1 && requiredSkillLevel <= 1
+    ? "無技能門檻"
+    : `${Core.SKILL_NAMES[requiredSkillId] || "技能" + requiredSkillId} ${requiredSkillLevel} 級`;
+  return `開放加入（招募名額 ${totalStock}，${req}）`;
+}
+
 function statusBadge(r) {
   let badge, sub;
   if (r.layer === "outsider") {
     badge = `<span class="badge b-outsider">外人可接管</span>`;
     sub = r.supplies <= 0 ? "補給已歸零" : "零成員";
+  } else if (r.layer === "open-join") {
+    badge = `<span class="badge b-open-join">開放加入可接管</span>`;
+    sub = "先加入成為成員後接管";
   } else if (r.layer === "member") {
     const label = Core.LEVEL_LABEL[r.takeoverLevel];
     badge = `<span class="badge b-member">${esc(label)} 可接管</span>`;
     sub = "需為該領地成員";
   } else {
     badge = `<span class="badge b-countdown">倒數中</span>`;
-    sub = "歸零後外人可接管";
+    sub = r.openJoin ? "達 24h 門檻後可加入接管" : "歸零後外人可接管";
   }
+  if (r.recruit) sub += `<span class="sub">${esc(recruitText(r))}</span>`;
   if (myMemberships) {
     const level = myMemberships.get(`${r.region}:${r.claimId}`);
     if (Core.canTake(r, level || null)) {
@@ -350,9 +371,15 @@ function statusBadge(r) {
 function countdownCell(r) {
   const main = Core.formatCountdown(r.hoursLeft);
   if (!(r.hoursLeft > 0) || !isFinite(r.hoursLeft)) return esc(main);
-  const at = new Date((r.dataTs || Date.now()) + r.hoursLeft * 3600000);
-  const when = at.toLocaleString("zh-Hant", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  return `${esc(main)}<span class="sub">約 ${esc(when)} 歸零</span>`;
+  const fmtAt = hours => new Date((r.dataTs || Date.now()) + hours * 3600000)
+    .toLocaleString("zh-Hant", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  let out = `${esc(main)}<span class="sub">約 ${esc(fmtAt(r.hoursLeft))} 歸零</span>`;
+  if (r.openJoin && r.hoursToMember != null && r.hoursToMember < r.hoursLeft) {
+    out += r.hoursToMember <= 0
+      ? `<span class="sub mine">現在加入即可接管</span>`
+      : `<span class="sub mine">約 ${esc(fmtAt(r.hoursToMember))} 可加入接管（24h 門檻，${esc(Core.formatCountdown(r.hoursToMember))}後）</span>`;
+  }
+  return out;
 }
 
 const COLS = [
@@ -402,17 +429,21 @@ function render() {
     sort: $("sort").value,
   });
   const outsider = filtered.filter(r => r.layer === "outsider");
-  const countdown = filtered.filter(r => r.layer !== "outsider");
-  const member = filtered.filter(r => r.layer === "member");
-  const under24 = filtered.filter(r => r.hoursLeft < 24 && r.layer !== "outsider");
+  const openJoin = filtered.filter(r => r.layer === "open-join");
+  const countdown = filtered.filter(r => r.layer === "countdown" || r.layer === "member");
+  const member = filtered.filter(r => r.layer === "member" || r.layer === "open-join");
+  const under24 = filtered.filter(r => r.actionableHours < 24 && r.layer !== "outsider");
   $("summary").innerHTML = [
     ["外人可接管", fmt(outsider.length)],
-    ["倒數 < 24 小時", fmt(under24.length)],
-    ["倒數 < 72 小時", fmt(countdown.length)],
+    ["開放加入可接管", fmt(openJoin.length)],
+    ["可行動 < 24 小時", fmt(under24.length)],
+    ["倒數 < 72 小時", fmt(countdown.length + openJoin.length)],
     ["成員門檻內", fmt(member.length)],
   ].map(([k, v]) => `<div class="card"><div class="k">${k}（依目前篩選）</div><div class="v">${v}</div></div>`).join("");
   renderTable("outsider-table", outsider,
     "目前沒有符合條件的外人可接管領地（歸零窗口可能極短，多數時間為 0）。");
+  renderTable("open-join-table", openJoin,
+    "目前沒有符合條件的開放加入可接管領地（開放加入且 supplies 已低於成員 24h 門檻）。");
   renderTable("countdown-table", countdown, "目前沒有符合條件的即將歸零領地。");
   renderTable("member-table", member, "目前沒有符合條件的成員門檻內領地。");
 }
