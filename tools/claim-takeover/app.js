@@ -382,13 +382,40 @@ function countdownCell(r) {
   return out;
 }
 
+
+/* BitJita 地圖：hash 格式 #zoom/N/E&sel=claim:<id>（前端 applyHash 解析；
+   N/E 為遊戲大格座標，與本頁 totem 座標一致）。embed=1 為嵌入模式。
+   pid=<entity> 會追蹤並置中到該玩家，故僅在勾選追蹤時加入。 */
+const YOMU_ID = "576460752780647163";
+let mapCurrent = null;
+function mapUrl(r, embed) {
+  if (!r || !r.coord || r.coord.dimension !== 1) return null;
+  let hash = `4.5/${r.coord.n}/${r.coord.e}&sel=claim:${r.claimId}`;
+  if ($("map-track-me")?.checked) hash += `&pid=${YOMU_ID}`;
+  return `https://bitjita.com/map${embed ? "?embed=1" : ""}#${hash}`;
+}
+function showOnMap(r) {
+  const url = mapUrl(r, true);
+  if (!url) return;
+  mapCurrent = r;
+  $("map-frame").src = url;
+  $("map-open").href = mapUrl(r, false);
+  $("map-title").textContent = `${r.name || "（未命名）"}（${r.regionName} R${r.region}，E ${fmt(r.coord.e)} / N ${fmt(r.coord.n)}）`;
+}
+function claimLink(r, text) {
+  const url = mapUrl(r, false);
+  if (!url) return esc(text);
+  return `<a class="claim-link" href="${esc(url)}" data-map-region="${r.region}" data-map-claim="${esc(r.claimId)}" title="在右側地圖置中顯示">${esc(text)}</a>` +
+    `<a class="claim-ext" href="${esc(url)}" target="_blank" rel="noopener" title="在 BitJita 地圖新分頁開啟">↗</a>`;
+}
+
 const COLS = [
-  { label: "領地", render: r => esc(r.name || "（未命名）") },
+  { label: "領地", render: r => claimLink(r, r.name || "（未命名）") },
   { label: "區域", render: r => `${esc(r.regionName)}<span class="sub">R${r.region}</span>` },
   {
     label: "座標（totem）",
     render: r => !r.coord ? "—"
-      : r.coord.dimension === 1 ? `E ${fmt(r.coord.e)} / N ${fmt(r.coord.n)}`
+      : r.coord.dimension === 1 ? claimLink(r, `E ${fmt(r.coord.e)} / N ${fmt(r.coord.n)}`)
       : `dimension ${r.coord.dimension}`,
   },
   { label: "Tier", num: true, render: r => r.tier != null ? `T${r.tier}` : "—" },
@@ -464,6 +491,16 @@ function buildRegionFilter() {
   $("only-no-online").addEventListener("change", render);
   $("sort").addEventListener("change", render);
   $("refresh").onclick = () => loadAll(true);
+  document.addEventListener("click", e => {
+    const a = e.target.closest?.("a.claim-link");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    const r = allRows.find(x => x.region === Number(a.dataset.mapRegion) && x.claimId === a.dataset.mapClaim);
+    if (!r) return;
+    e.preventDefault();
+    showOnMap(r);
+    if (window.innerWidth <= 1100) $("map-panel").scrollIntoView({ behavior: "smooth" });
+  });
+  $("map-track-me").addEventListener("change", () => { if (mapCurrent) showOnMap(mapCurrent); });
   $("me-btn").onclick = lookupMe;
   $("me").addEventListener("keydown", e => { if (e.key === "Enter") lookupMe(); });
   try {
