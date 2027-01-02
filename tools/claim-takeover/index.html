@@ -16,6 +16,8 @@
 </header>
 
 <main>
+<div class="layout">
+<div class="content">
   <div class="controls">
     <input id="q" type="search" placeholder="搜尋領地名…" autocomplete="off">
     <label class="toggle"><input id="only-no-online" type="checkbox" checked> 只看成員無人在線</label>
@@ -74,9 +76,21 @@
       <li>歸零倒數 = supplies ÷ 維護費／小時（維護費依格數級距、形狀倍率與建築維護費精確重算；每小時 tick 扣除，誤差 &lt; 1 小時）。原成員補給或路人賣補給都會改變倒數。</li>
       <li>接管免費、無冷卻、無保護期，須親赴 totem 3 小格內操作；接管後 supplies 不重置（歸零接管後仍為 0），須立刻補給，否則任何人可再搶。原成員（含原 owner）與金庫 treasury 保留。</li>
       <li>資料以區域為單位快取 5 分鐘（狀態列顯示資料時間，可按「重新整理資料」強制更新），在線狀態可能有數分鐘延遲。連線失敗的區域會標示，結果可能不完整。</li>
+      <li>領地名稱點擊後在右側面板以 BitJita 地圖置中顯示（<code>bitjita.com/map#zoom/N/E&amp;sel=claim:id</code>），名稱旁 ↗ 為新分頁開啟；勾選追蹤 Yomu 會改置中到你的即時位置。</li>
       <li>零成員判定涵蓋低補給候選與 supplies 超出查詢上限的領地；supplies 充足且倒數 ≥ 72 小時的零成員領地不在偵測範圍（實查九區零成員為 0 個）。</li>
     </ul>
   </div>
+</div>
+<aside id="map-panel" class="map-panel">
+  <div class="map-head">
+    <h2>BitJita 地圖</h2>
+    <a id="map-open" href="https://bitjita.com/map" target="_blank" rel="noopener">新分頁開啟 ↗</a>
+  </div>
+  <p id="map-title" class="map-title">點領地名稱，在此置中顯示</p>
+  <label class="toggle"><input id="map-track-me" type="checkbox"> 追蹤 Yomu 位置（會置中到你）</label>
+  <iframe id="map-frame" title="BitJita 地圖" loading="lazy" referrerpolicy="no-referrer"></iframe>
+</aside>
+</div>
 </main>
 
 <footer>
