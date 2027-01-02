@@ -10,6 +10,8 @@
 |---|---|---|
 | 查詢與製作規劃器 | `tools/query-planner/` | 道具／裝備／配方快速查詢（Tier、Tag、稀有度、技能篩選）、遊戲風 hover tooltip、從資源蒐集角度展開到基礎道具的製作規劃器 |
 | 地城貢獻追蹤 | `tools/dungeon-contribution/` | 瀏覽器直連社群 relay，即時顯示地城貢獻度、loot 門檻進度、敵人血量與排名，附本場次結算紀錄 |
+| 市集・攤位查詢 | `tools/market-stall/` | 以道具為 key 查 9 區市集買賣單與攤位交易明細，攤位資料 IndexedDB 快取 5 分鐘 |
+| 可接管領地 | `tools/claim-takeover/` | 9 區外人可接管／72 小時內補給歸零／成員門檻內領地清單，附歸零倒數、座標與成員在線狀態 |
 
 ## 本地運行
 
