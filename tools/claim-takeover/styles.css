@@ -36,6 +36,7 @@ td .sub { display: block; color: #8a8577; font-size: .78rem; }
 .badge { display: inline-block; border: 1px solid; border-radius: 4px; padding: 0 .4rem; font-size: .8rem; line-height: 1.6; }
 .b-outsider { color: #ff5f6d; border-color: #b32b38; }
 .b-member { color: #ffa726; border-color: #b36a00; }
+.b-open-join { color: #ff8a5f; border-color: #b34a2b; }
 .b-countdown { color: #4da3ff; border-color: #2456a6; }
 .b-online-none { color: #5fd35f; border-color: #2f7a2f; }
 .b-online-some { color: #bdb7a6; border-color: #6e6e6e; }
