@@ -218,4 +218,77 @@ check('formatCountdown', () => {
   assert.strictEqual(Core.formatCountdown(Infinity), '—');
 });
 
+check('summarizeRecruitment open orders only + easiest', () => {
+  assert.strictEqual(Core.summarizeRecruitment([]), null);
+  assert.strictEqual(Core.summarizeRecruitment([{ remaining_stock: 0 }]), null);
+  const r = Core.summarizeRecruitment([
+    { remaining_stock: 5, required_skill_id: 5, required_skill_level: 30, required_approval: false },
+    { remaining_stock: 3, required_skill_id: 1, required_skill_level: 1, required_approval: false },
+    { remaining_stock: 0, required_skill_id: 1, required_skill_level: 1 },
+  ]);
+  assert.strictEqual(r.openJoin, true);
+  assert.strictEqual(r.orderCount, 2);
+  assert.strictEqual(r.totalStock, 8);
+  assert.strictEqual(r.requiredSkillId, 1); // ANY 優先
+  assert.strictEqual(r.requiredSkillLevel, 1);
+});
+
+check('hoursToMemberThreshold', () => {
+  const maint = 13.2625; // 成員門檻 312
+  assert.strictEqual(Core.hoursToMemberThreshold(311, maint), 0);
+  assert(near(Core.hoursToMemberThreshold(312, maint), 1 / maint));
+  assert(near(Core.hoursToMemberThreshold(944, maint), (944 - 312 + 1) / maint)); // R18 Raistlund ≈47.7h
+  assert.strictEqual(Core.hoursToMemberThreshold(10000, 0), Infinity);
+});
+
+check('classify open-join layer + actionable window', () => {
+  const maint = 13.2625;
+  // 開放加入 + supplies < 312 → open-join（視同可接管）
+  const oj = Core.classify({ supplies: 311, maintenance: maint, memberCount: 3, openJoin: true });
+  assert.strictEqual(oj.layer, 'open-join');
+  assert.strictEqual(oj.actionableHours, 0);
+  // 未開放加入同 supplies → member
+  assert.strictEqual(Core.classify({ supplies: 311, maintenance: maint, memberCount: 3 }).layer, 'member');
+  // 開放加入、歸零 78h（>72）但距成員門檻 54.6h → 以可行動時間入列 countdown
+  const c = Core.classify({ supplies: 1035, maintenance: maint, memberCount: 3, openJoin: true });
+  assert.strictEqual(c.layer, 'countdown');
+  assert(c.hoursLeft > 72 && c.actionableHours < 72);
+  // 未開放加入同 supplies → 不入列
+  assert.strictEqual(Core.classify({ supplies: 1035, maintenance: maint, memberCount: 3 }).layer, null);
+  // supplies ≤ 0 優先 outsider，不因開放加入降級
+  assert.strictEqual(Core.classify({ supplies: 0, maintenance: maint, memberCount: 3, openJoin: true }).layer, 'outsider');
+});
+
+check('canTake open-join for non-member', () => {
+  const row = { layer: 'open-join', supplies: 311, maintenance: 13.2625 };
+  assert.strictEqual(Core.canTake(row, null), true); // 加入後接管
+});
+
+check('buildRows with recruitment: open-join + actionable countdown', () => {
+  const region = { id: 18, name: 'Keldan' };
+  const claims = [
+    { entity_id: '3001', owner_player_entity_id: '501', name: 'OpenLow', neutral: false },
+    { entity_id: '3002', owner_player_entity_id: '502', name: 'OpenSoon', neutral: false },
+    { entity_id: '3003', owner_player_entity_id: '503', name: 'ClosedSoon', neutral: false },
+  ];
+  const locals = [
+    { entity_id: '3001', supplies: 200, treasury: 0, num_tiles: 1261, num_tile_neighbors: 7320, building_maintenance: 0, location: [0, { x: 0, z: 0, dimension: 1 }] },
+    { entity_id: '3002', supplies: 1035, treasury: 0, num_tiles: 1261, num_tile_neighbors: 7320, building_maintenance: 0, location: [0, { x: 0, z: 0, dimension: 1 }] },
+    { entity_id: '3003', supplies: 1035, treasury: 0, num_tiles: 1261, num_tile_neighbors: 7320, building_maintenance: 0, location: [0, { x: 0, z: 0, dimension: 1 }] },
+  ];
+  const recruitment = {
+    '3001': [{ remaining_stock: 10, required_skill_id: 1, required_skill_level: 1 }],
+    '3002': [{ remaining_stock: 2, required_skill_id: 5, required_skill_level: 20 }],
+  };
+  const { rows } = Core.buildRows(region, claims, locals, null, recruitment);
+  assert.strictEqual(rows.length, 2); // ClosedSoon 歸零 >72h 且未開放，不入列
+  const low = rows.find(r => r.name === 'OpenLow');
+  assert.strictEqual(low.layer, 'open-join');
+  assert.strictEqual(low.openJoin, true);
+  assert.strictEqual(low.recruit.totalStock, 10);
+  const soon = rows.find(r => r.name === 'OpenSoon');
+  assert.strictEqual(soon.layer, 'countdown');
+  assert(soon.actionableHours < 72 && soon.hoursLeft > 72);
+});
+
 console.log(`\n${passed} tests passed`);
